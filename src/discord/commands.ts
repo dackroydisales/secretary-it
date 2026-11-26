@@ -17,7 +17,13 @@ export function buildCommands(config: Config) {
       .setDescription('Show service and queue health.'),
     new SlashCommandBuilder()
       .setName('help')
-      .setDescription('Show command and Markdown-formatting help.'),
+      .setDescription('Show or post command and Markdown-formatting help.')
+      .addBooleanOption((option) =>
+        option
+          .setName('post')
+          .setDescription('Post the guide in this configured channel instead of showing it privately.')
+          .setRequired(false),
+      ),
     new SlashCommandBuilder()
       .setName('queue')
       .setDescription('Show an ordered queue.')

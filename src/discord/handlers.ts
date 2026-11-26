@@ -287,10 +287,23 @@ async function handleCommand(
   }
 
   if (interaction.commandName === 'help') {
-    await interaction.reply({
-      content: helpText(config),
-      flags: MessageFlags.Ephemeral,
-    })
+    const text = helpText(config)
+    if (interaction.options.getBoolean('post') !== true) {
+      await interaction.reply({
+        content: text,
+        flags: MessageFlags.Ephemeral,
+      })
+      return
+    }
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+    const channel = interaction.channel
+    if (!channel?.isTextBased() || !('send' in channel)) {
+      await interaction.editReply('This channel cannot display the usage guide.')
+      return
+    }
+    await channel.send({ content: text, allowedMentions: { parse: [] } })
+    await interaction.editReply('Posted the usage guide in this channel.')
     return
   }
 
