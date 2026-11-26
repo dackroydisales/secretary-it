@@ -82,7 +82,15 @@ async function start(): Promise<void> {
     posts.verifyConfiguration(),
   ])
   if (process.env.REGISTER_COMMANDS_ON_START === 'true') {
-    await registerCommands(config)
+    // A registration failure must not stop the bot. The commands are already
+    // registered from a previous start, and a Discord hiccup at boot is not a
+    // reason to take the service down.
+    try {
+      await registerCommands(config)
+    } catch (error) {
+      const name = error instanceof Error ? error.name : 'unknown error'
+      console.error(`Command registration failed (${name}); continuing with the previously registered commands.`)
+    }
   }
   const notifyPrivateChannel = async (message: string) => {
     const channel = await client!.channels.fetch(config.discord.secretaryChannelId)

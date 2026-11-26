@@ -2,7 +2,7 @@
 
 Secretary It is a command-driven Discord bot for managing private content queues. It has no free-text agent; authorized slash commands and buttons are the only control surface.
 
-This repository contains no organization names, repository URLs, authored post titles, queue filenames, slot times, or credentials. Deployment-specific values are supplied through environment variables. Do not commit a real `.env` file.
+This repository is published on purpose, as a public record of an AI-assisted build: the bot, the queue mechanics it implements, and the tests that hold them honest. The blog it manages lives in a separate repository and is not named here. This repository contains no organization names, repository URLs, authored post titles, queue filenames, slot times, or credentials — including in its test fixtures, which use a synthetic schedule so that a published copy cannot be correlated with a particular site. Deployment-specific values are supplied through environment variables. Do not commit a real `.env` file.
 
 ## Runtime
 
@@ -20,7 +20,7 @@ npm run typecheck
 npm start
 ```
 
-`npm run register` is a separate, explicit command for updating guild slash commands; it is never run during bot startup.
+With `REGISTER_COMMANDS_ON_START=true` the bot refreshes the guild slash commands on every start, so a restart is also how a new command or a changed option reaches Discord. A registration failure is logged and does not stop the bot. `npm run register` does the same thing once from a terminal, against the same configuration.
 
 The current command surface is `/help`, `/status`, `/queue show`, `/queue add`, `/queue swap`, `/post`, `/essay`, and `/retract`. `/help` posts its static guide publicly in the channel where it is invoked. Queue views show authored-title/body previews for the first 10 IDs, suppress link embeds, and send the full selected post in ephemeral Discord messages (split into parts when needed). Queue actions offer GitHub edit/remove controls. Authoring commands show a private canonical Markdown preview and require a separate confirmation before saving.
 

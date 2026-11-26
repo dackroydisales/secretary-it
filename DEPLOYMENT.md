@@ -31,7 +31,7 @@ Repository names, branches, workflow filename, public feed/site URLs, and reposi
 3. Use `npm start` as the process command. The app is TypeScript and runs directly under Node's type stripping; no build step is required.
 4. Put `DB_PATH` on the host's persistent volume, outside the application checkout (for example, a file under `/data/state/`).
 5. Set every required value from `.env.example`. Set both Bluesky variables or neither.
-6. Register guild slash commands once with `npm run register`. If the host terminal is paid, temporarily set `REGISTER_COMMANDS_ON_START=true` and restart; confirm “Guild commands registered,” remove the flag, then restart again. Normal startup does not re-register commands.
+6. Set `REGISTER_COMMANDS_ON_START=true` so the bot refreshes the guild slash commands on every start. A restart is how a new command or a changed option reaches Discord. The registration is one API call and a failure is logged without stopping the bot, so leaving the flag on is safe. To register once from a terminal instead, run `npm run register` with the same environment and then clear the flag.
 7. Start the service and check its private logs. `/status` reports schedule pause state and buffer counts.
 
 The low-buffer monitor is informational and does not publish. `LOW_BUFFER_THRESHOLDS` maps each configured base queue to its warning depth; reserve-shelf stock does not suppress a low regular-buffer notice. Publishing remains controlled by the private workflow's pause setting.
