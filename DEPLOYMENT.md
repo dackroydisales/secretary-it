@@ -1,0 +1,49 @@
+# Deployment runbook
+
+Do not commit credentials. Configure them in the host's environment-variable panel.
+
+## Discord application
+
+1. Create a Discord application and bot user in the Developer Portal; keep the bot token private.
+2. Invite it to a private server with the `bot` and `applications.commands` scopes and permissions to send messages and attachments.
+3. Enable only the `Guilds` intent. Message Content is not used.
+4. Set the application, server, authorized-user, and channel IDs from `.env.example`.
+5. Do not enable DM command contexts. Commands are intentionally registered to one server; private command replies are ephemeral in that server, not direct messages.
+
+## Repository access
+
+Create a fine-grained PAT under the account that can access the private control and draft repositories. Restrict it to those two repositories:
+
+- Contents: read/write on both private repositories.
+- Actions: read/write on the control repository, for confirmed workflow dispatches.
+- Do not grant access to the public static-output repository.
+
+Set the token as `BLOG_PAT` and its expiry date as `BLOG_PAT_EXPIRES`. `BLOG_AUTHOR_NAME` and `BLOG_AUTHOR_EMAIL` configure the commit identity. The actor remains the account that owns the PAT.
+
+Repository names, branches, workflow filename, public feed/site URLs, and repository-relative paths are supplied through environment variables. Use the exact private values from the control repository's runbook. Startup verifies that configured queues, title policies, schedule, and quarantine file agree; it exits without connecting if they do not.
+
+## Host
+
+1. Create the bot from this repository on the free bot plan.
+2. Select Node 26.13.1 or newer. The package engine is strict.
+3. Use `npm start` as the process command. The app is TypeScript and runs directly under Node's type stripping; no build step is required.
+4. Put `DB_PATH` on the host's persistent volume, outside the application checkout (for example, a file under `/data/state/`).
+5. Set every required value from `.env.example`. Set both Bluesky variables or neither.
+6. Run `npm run register` once after environment variables are configured. This registers guild slash commands and is deliberately not part of startup.
+7. Start the service and check its private logs. `/status` reports schedule pause state and buffer counts.
+
+The low-buffer monitor is informational and does not publish. `LOW_BUFFER_THRESHOLDS` maps each configured base queue to its warning depth; reserve-shelf stock does not suppress a low regular-buffer notice. Publishing remains controlled by the private workflow's pause setting.
+
+## Local checks
+
+With Node 26 and a local `.env` that is ignored by Git:
+
+```sh
+npm ci
+npm test
+npm run typecheck
+npm run register
+npm start
+```
+
+Do not use real credentials in fixtures. Never paste tokens or app passwords into chat, logs, or repository files.
