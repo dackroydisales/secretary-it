@@ -409,6 +409,7 @@ async function handleCommand(
           queueName: entry.name,
           ids: entry.ids,
         }),
+        flags: MessageFlags.SuppressEmbeds,
         allowedMentions: { parse: [] },
       })
       return
@@ -486,12 +487,13 @@ async function handleQueueSelect(
       await interaction.editReply({
         content: 'That queue entry changed. Run `/queue` again.',
         components: [],
+        flags: MessageFlags.SuppressEmbeds,
       })
       return
     }
     const previews = await queuePreviewList(queues, entry.ids, id)
     const selectedPreview = previews.find((preview) => preview.id === id)
-    const selectedDetail = entry.ids.indexOf(id) >= 6
+    const selectedDetail = entry.ids.indexOf(id) >= QUEUE_PREVIEW_COUNT
       ? selectedPreview?.status === 'ready' || selectedPreview?.status === 'published'
         ? `\n\nSelected preview${selectedPreview.title ? ` — ${selectedPreview.title}` : ''}: ${bodyPreview(selectedPreview.body)}`
         : '\n\nSelected source is unavailable.'
@@ -515,12 +517,14 @@ async function handleQueueSelect(
           id,
         }),
       ],
+      flags: MessageFlags.SuppressEmbeds,
       allowedMentions: { parse: [] },
     })
   } catch {
     await interaction.editReply({
       content: 'Could not read that queue. Please try again.',
       components: [],
+      flags: MessageFlags.SuppressEmbeds,
     })
   }
 }

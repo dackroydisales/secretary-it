@@ -61,6 +61,7 @@ test('/queue show suppresses embeds and previews the first 10 entries', async ()
 
   assert.equal(replies[0].options.flags, MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds)
   assert.equal(queueCalls.length, 10)
+  assert.equal(replies[1].options.flags, MessageFlags.SuppressEmbeds)
   assert.match(replies[1].options.content, /Title p-000000000009/)
   assert.doesNotMatch(replies[1].options.content, /Title p-00000000000a/)
   assert.doesNotMatch(JSON.stringify(replies[1].options.components), /Up|Down/)
