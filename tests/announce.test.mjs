@@ -15,26 +15,38 @@ function item(id, extra = {}) {
   }
 }
 
-test('announcement text uses only an authored description/title and links to the post', () => {
-  const described = buildAnnouncement(item('p-123456789abc', {
-    title: 'Authored title',
-    summary: 'Café notes',
-    content_text: 'Never use this body as a summary.',
+test('weekday announcements use the authored body up to the single-post limit and link to the post', () => {
+  const body = `${'A'.repeat(240)} 🌟 ${'café '.repeat(30)}`
+  const announcement = buildAnnouncement(item('p-123456789abc', {
+    summary: 'An authored description',
+    content_text: body,
   }))
+  const postLength = [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(announcement.text)].length
+  assert.ok(postLength <= 300)
+  assert.ok(postLength >= 299)
+  assert.ok(announcement.text.startsWith('A'.repeat(240)))
+  assert.match(announcement.text, /…\nhttps:\/\/example\.invalid\/posts\/p-123456789abc\/$/)
   assert.equal(
-    described.text,
-    'Café notes\nhttps://example.invalid/posts/p-123456789abc/',
+    announcement.facets[0].index.byteStart,
+    Buffer.byteLength(announcement.text.slice(0, announcement.text.indexOf('\n') + 1)),
   )
-  assert.equal(described.facets[0].index.byteStart, Buffer.byteLength('Café notes\n'))
+  assert.equal(
+    buildAnnouncement(item('p-123456789abc', { summary: 'Authored fallback' })).text,
+    'Authored fallback\nhttps://example.invalid/posts/p-123456789abc/',
+  )
+})
 
-  const titled = buildAnnouncement(item('p-abcdef012345', { title: 'An authored title' }))
-  assert.match(titled.text, /^An authored title\n/)
+test('Saturday-style titled announcements use the authored headline and link, not body or description', () => {
+  const titled = buildAnnouncement(item('p-abcdef012345', {
+    title: 'An authored headline',
+    summary: 'A different description',
+    content_text: 'The long essay body.',
+  }))
+  assert.equal(titled.text, 'An authored headline\nhttps://example.invalid/posts/p-abcdef012345/')
+  assert.equal(titled.facets[0].index.byteStart, Buffer.byteLength('An authored headline\n'))
+
   const linkOnly = buildAnnouncement(item('p-fedcba987654'))
   assert.equal(linkOnly.text, 'https://example.invalid/posts/p-fedcba987654/')
-  assert.throws(
-    () => buildAnnouncement(item('p-123456789abc', { summary: 'x'.repeat(300) })),
-    /platform limit/,
-  )
 })
 
 test('feed reader caps its response, validates URLs, and returns only authored metadata', async () => {
@@ -86,10 +98,10 @@ test('announcement polling establishes a baseline and posts each later item once
   })
 
   assert.deepEqual(await job.poll(), { baseline: true, announced: 0 })
-  feedItems = [item('p-222222222222', { summary: 'Authored description' }), ...feedItems]
+  feedItems = [item('p-222222222222', { content_text: 'Authored weekday body' }), ...feedItems]
   assert.deepEqual(await job.poll(), { baseline: false, announced: 1 })
   assert.deepEqual(await job.poll(), { baseline: false, announced: 0 })
   assert.equal(published.length, 1)
   assert.equal(published[0].id, 'p-222222222222')
-  assert.equal(published[0].text, 'Authored description\nhttps://example.invalid/posts/p-222222222222/')
+  assert.equal(published[0].text, 'Authored weekday body\nhttps://example.invalid/posts/p-222222222222/')
 })

@@ -34,7 +34,7 @@ The buffer monitor warns when a regular queue reaches or falls below its configu
 
 For formatting, `/help` shows the Discord Markdown rules in-app. Supported forms include `**bold**`, `*italic*`, `` `inline code` ``, fenced code, `> quote`, `- list`, and `[label](https://example.com)`. `/post` normalizes Discord underline, spoiler, subtext, and multiline quote markers and previews those changes. `/essay` is Markdown input and is not rewritten.
 
-When both `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD` are configured, the bot polls the public JSON Feed every five minutes. It establishes a seen-post baseline on first startup, then posts only new feed items. It uses an author-written description, or an author-written title when no description exists; titleless posts without a description are link-only. It never derives announcement text from the post body.
+When both `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD` are configured, the bot polls the public JSON Feed every five minutes. It establishes a seen-post baseline on first startup, then posts only new feed items. For untitled weekday posts it includes as much authored body text as fits in one Bluesky post, adds an ellipsis if truncated, and appends the post link. For titled Saturday posts it uses the authored headline and link. It does not create threads or generate summaries. See [DEPLOYMENT.md](DEPLOYMENT.md#bluesky-account) to connect an existing account safely.
 
 Copy `.env.example` to a local, ignored `.env` only for development. Use disposable credentials and a test server. Never put tokens in source files, test fixtures, logs, or messages.
 

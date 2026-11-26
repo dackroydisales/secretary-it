@@ -19,13 +19,33 @@ export type Announcement = {
   }>
 }
 
+const MAX_POST_GRAPHEMES = 300
+
+function graphemes(value: string): string[] {
+  return [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(value)]
+    .map((part) => part.segment)
+}
+
+function fitAuthoredText(value: string, maximum: number): string {
+  const parts = graphemes(value)
+  if (parts.length <= maximum) return value
+  if (maximum <= 0) return ''
+  return `${parts.slice(0, maximum - 1).join('').trimEnd()}…`
+}
+
 export function buildAnnouncement(item: FeedItem): Announcement {
-  const authoredText = item.summary?.trim() || item.title?.trim() || ''
-  const text = authoredText ? `${authoredText}\n${item.url}` : item.url
-  const graphemes = [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(text)].length
-  if (graphemes > 300) {
-    throw new AnnouncementValidationError('Authored announcement text exceeds the platform limit; shorten the authored description.')
+  const urlLength = graphemes(item.url).length
+  if (urlLength > MAX_POST_GRAPHEMES) {
+    throw new AnnouncementValidationError('Post link exceeds the platform limit.')
   }
+  const availableText = MAX_POST_GRAPHEMES - urlLength - 1
+  const authoredText = item.title?.trim()
+    ? fitAuthoredText(item.title.trim(), availableText)
+    : fitAuthoredText(
+      item.content_text?.trim() || item.summary?.trim() || '',
+      availableText,
+    )
+  const text = authoredText ? `${authoredText}\n${item.url}` : item.url
 
   const byteStart = authoredText ? Buffer.byteLength(`${authoredText}\n`, 'utf8') : 0
   const byteEnd = byteStart + Buffer.byteLength(item.url, 'utf8')
@@ -49,7 +69,7 @@ function postIdFromFeedItem(item: FeedItem): string {
 
 function validationFingerprint(item: FeedItem): string {
   return createHash('sha256')
-    .update(`${item.summary ?? ''}\0${item.title ?? ''}\0${item.url}`)
+    .update(`${item.summary ?? ''}\0${item.title ?? ''}\0${item.content_text ?? ''}\0${item.url}`)
     .digest('hex')
 }
 

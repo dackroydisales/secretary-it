@@ -103,7 +103,7 @@ function helpText(config: Config): string {
     '`/retract id:<id> requeue:<true|false>` requests a private workflow retraction after confirmation.',
     'Use `/post evergreen:true` or `evergreen: true` in an essay attachment to mark a draft for an emergency shelf.',
     'Low-buffer warnings use configured thresholds for regular queues; reserve stock is reported separately and never suppresses the warning.',
-    'When configured, new public feed items are announced to Bluesky using only an authored description/title plus link; otherwise the bot sends a link only.',
+    'When configured, Bluesky receives one post per new feed item: untitled weekday items use as much authored body text as fits plus a link; titled Saturday items use the headline plus a link.',
     '',
     '**Markdown formatting**',
     '`**bold**`, `*italic*`, `` `inline code` ``, triple-backtick code fences, `> quote`, `- list`, and `[label](https://example.com)` work.',

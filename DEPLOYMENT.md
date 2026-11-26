@@ -34,6 +34,18 @@ Repository names, branches, workflow filename, public feed/site URLs, and reposi
 
 The low-buffer monitor is informational and does not publish. `LOW_BUFFER_THRESHOLDS` maps each configured base queue to its warning depth; reserve-shelf stock does not suppress a low regular-buffer notice. Publishing remains controlled by the private workflow's pause setting.
 
+## Bluesky account
+
+To enable automatic announcements from an existing account:
+
+1. Sign in to that account on Bluesky and create an **App Password** in **Settings → Privacy and Security → App Passwords**. Do not use the account's regular password.
+2. In the bot host's private environment/secret settings, set `BLUESKY_HANDLE` to the account handle (without `@`) and `BLUESKY_APP_PASSWORD` to the generated app password. Never paste the password into Discord, chat, logs, or this repository.
+3. Save the settings and restart the bot. `/status` should show Bluesky as configured.
+4. The first feed poll establishes a baseline and does not back-post existing articles. Newly appearing untitled weekday posts are posted as one post with as much authored body text as fits, followed by the article link; a truncation is marked with an ellipsis. Titled Saturday posts use the headline and link. No threads or generated summaries are made.
+5. Confirm a new announcement appears on the connected account after the next article enters the public feed. `/status` reports the last successful announcement time.
+
+Set both Bluesky variables or neither. If the account uses a custom domain, use its full handle (for example, `name.example.com`).
+
 ## Local checks
 
 With Node 26 and a local `.env` that is ignored by Git:
