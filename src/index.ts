@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { Client, GatewayIntentBits } from 'discord.js'
-import { loadConfig } from './config.ts'
+import { ConfigError, loadConfig } from './config.ts'
 import { guardInteraction } from './discord/guard.ts'
 import { handleInteraction } from './discord/handlers.ts'
 import { StateStore } from './db/store.ts'
@@ -32,7 +32,11 @@ async function fatal(error: unknown, source: string): Promise<never> {
     // Startup may fail before the persistent store is available.
   }
 
-  console.error(`Fatal ${source} (${error instanceof Error ? error.name : 'unknown error'}).`)
+  if (error instanceof ConfigError) {
+    console.error(`Fatal ${source}: ${error.message}`)
+  } else {
+    console.error(`Fatal ${source} (${error instanceof Error ? error.name : 'unknown error'}).`)
+  }
   try {
     client?.destroy()
     store?.close()
