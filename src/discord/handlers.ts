@@ -67,6 +67,7 @@ function helpText(config: Config): string {
     '`/retract id:<id> requeue:<true|false>` requests a private workflow retraction after confirmation.',
     'Use `/post evergreen:true` or `evergreen: true` in an essay attachment to mark a draft for an emergency shelf.',
     'Low-buffer warnings use configured thresholds for regular queues; reserve stock is reported separately and never suppresses the warning.',
+    'When configured, new public feed items are announced to Bluesky using only an authored description/title plus link; otherwise the bot sends a link only.',
     '',
     '**Markdown formatting**',
     '`**bold**`, `*italic*`, `` `inline code` ``, triple-backtick code fences, `> quote`, `- list`, and `[label](https://example.com)` work.',
@@ -384,6 +385,7 @@ async function handleCommand(
       `Uptime: ${elapsedSinceBoot(store.get('started_at'))}`,
       `Publishing schedule: ${scheduleState.paused ? 'paused' : 'active'}`,
       `Repository token: ${tokenStatus}`,
+      `Bluesky: ${config.bluesky ? (store.get('bluesky_last_success') ?? 'configured; awaiting first announcement') : 'disabled'}`,
       ...queueLines,
     ].join('\n'))
   } catch (error) {

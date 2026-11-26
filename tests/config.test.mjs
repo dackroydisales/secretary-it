@@ -13,6 +13,8 @@ const validEnvironment = () => ({
   DRAFTS_REPO: 'owner/drafts',
   BLOG_PAT: 'test-github-token',
   PUBLISH_WORKFLOW: 'publish.yml',
+  BLOG_FEED_URL: 'https://example.invalid/feed.json',
+  BLOG_PUBLIC_URL: 'https://example.invalid/',
   BLOG_AUTHOR_NAME: 'Test Author',
   BLOG_AUTHOR_EMAIL: 'test@example.invalid',
   QUEUE_DIR: '/data/queue',
@@ -61,4 +63,10 @@ test('validates a low-buffer threshold for each configured base queue', () => {
   const env = validEnvironment()
   env.LOW_BUFFER_THRESHOLDS = 'first:8'
   assert.throws(() => loadConfig(env), /every base queue/)
+})
+
+test('requires Bluesky credentials as a pair', () => {
+  const env = validEnvironment()
+  env.BLUESKY_HANDLE = 'example.invalid'
+  assert.throws(() => loadConfig(env), /configured together/)
 })

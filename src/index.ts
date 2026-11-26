@@ -5,6 +5,9 @@ import { guardInteraction } from './discord/guard.ts'
 import { handleInteraction } from './discord/handlers.ts'
 import { StateStore } from './db/store.ts'
 import { LowBufferMonitor } from './jobs/low-buffer.ts'
+import { AnnouncementJob } from './jobs/announce.ts'
+import { BlueskyService } from './services/bluesky.ts'
+import { FeedService } from './services/feed.ts'
 import { GitHubService } from './services/github.ts'
 import { PostService } from './services/posts.ts'
 import { QueueService } from './services/queues.ts'
@@ -61,18 +64,28 @@ async function start(): Promise<void> {
     schedule.get(),
     posts.verifyConfiguration(),
   ])
+  const notifyPrivateChannel = async (message: string) => {
+    const channel = await client!.channels.fetch(config.discord.secretaryChannelId)
+    if (!channel?.isTextBased() || !('send' in channel)) {
+      throw new Error('Configured notification channel is unavailable.')
+    }
+    await channel.send({ content: message, allowedMentions: { parse: [] } })
+  }
+
   const lowBuffer = new LowBufferMonitor({
     config,
     queues,
     store,
-    notify: async (message) => {
-      const channel = await client!.channels.fetch(config.discord.secretaryChannelId)
-      if (!channel?.isTextBased() || !('send' in channel)) {
-        throw new Error('Configured notification channel is unavailable.')
-      }
-      await channel.send({ content: message, allowedMentions: { parse: [] } })
-    },
+    notify: notifyPrivateChannel,
   })
+  const announcements = config.bluesky
+    ? new AnnouncementJob({
+      feed: new FeedService(config),
+      bluesky: new BlueskyService(config.bluesky),
+      store,
+      notify: notifyPrivateChannel,
+    })
+    : undefined
 
   client.on('interactionCreate', async (interaction) => {
     await guardInteraction(interaction, () =>
@@ -111,6 +124,27 @@ async function start(): Promise<void> {
   void checkBuffer()
   const bufferTimer = setInterval(() => void checkBuffer(), 15 * 60 * 1000)
   bufferTimer.unref()
+
+  if (announcements) {
+    let pollingFeed = false
+    const pollFeed = async () => {
+      if (pollingFeed) return
+      pollingFeed = true
+      try {
+        const result = await announcements.poll()
+        if (result.announced > 0) {
+          console.log(`Announced ${result.announced} new feed item(s).`)
+        }
+      } catch (error) {
+        console.error(`Announcement poll failed (${error instanceof Error ? error.name : 'unknown error'}).`)
+      } finally {
+        pollingFeed = false
+      }
+    }
+    void pollFeed()
+    const feedTimer = setInterval(() => void pollFeed(), 5 * 60 * 1000)
+    feedTimer.unref()
+  }
 
   process.on('unhandledRejection', (reason) => {
     void fatal(reason, 'promise rejection')

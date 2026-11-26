@@ -3,6 +3,19 @@ CREATE TABLE IF NOT EXISTS kv (
   value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS announced (
+  slug TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  uri TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (slug, platform)
+);
+
+CREATE TABLE IF NOT EXISTS seen_posts (
+  slug TEXT PRIMARY KEY,
+  first_seen_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   actor TEXT NOT NULL,

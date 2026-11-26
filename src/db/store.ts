@@ -56,6 +56,38 @@ export class StateStore {
     this.#database.prepare('DELETE FROM kv WHERE key = ?').run(key)
   }
 
+  hasSeenPost(slug: string): boolean {
+    return Boolean(this.#database
+      .prepare('SELECT 1 AS seen FROM seen_posts WHERE slug = ?')
+      .get(slug))
+  }
+
+  markSeenPost(slug: string, firstSeenAt = new Date().toISOString()): void {
+    this.#database.prepare(`
+      INSERT INTO seen_posts (slug, first_seen_at) VALUES (?, ?)
+      ON CONFLICT(slug) DO NOTHING
+    `).run(slug, firstSeenAt)
+  }
+
+  getAnnouncement(slug: string, platform: string): string | undefined {
+    const row = this.#database
+      .prepare('SELECT uri FROM announced WHERE slug = ? AND platform = ?')
+      .get(slug, platform) as { uri?: string } | undefined
+    return row?.uri
+  }
+
+  recordAnnouncement(
+    slug: string,
+    platform: string,
+    uri: string,
+    at = new Date().toISOString(),
+  ): void {
+    this.#database.prepare(`
+      INSERT INTO announced (slug, platform, uri, at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(slug, platform) DO NOTHING
+    `).run(slug, platform, uri, at)
+  }
+
   audit(entry: AuditEntry): void {
     this.#database.prepare(`
       INSERT INTO audit (actor, action, detail, at) VALUES (?, ?, ?, ?)

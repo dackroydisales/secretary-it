@@ -22,6 +22,8 @@ export type Config = {
     tokenExpiresAt?: Date
   }
   site: {
+    feedUrl: URL
+    publicUrl: URL
     authorName: string
     authorEmail: string
   }
@@ -40,6 +42,10 @@ export type Config = {
     titleForbidden: Set<string>
     lowBufferThresholds: Record<string, number>
     lowBufferCooldownMinutes: number
+  }
+  bluesky?: {
+    handle: string
+    appPassword: string
   }
 }
 
@@ -69,6 +75,17 @@ function repository(env: NodeJS.ProcessEnv, key: string): Repository {
   const match = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(value)
   if (!match) throw new ConfigError(`${key} must use owner/repository format.`)
   return { owner: match[1], name: match[2] }
+}
+
+function httpsUrl(env: NodeJS.ProcessEnv, key: string): URL {
+  let value: URL
+  try {
+    value = new URL(required(env, key))
+  } catch {
+    throw new ConfigError(`${key} must be a valid HTTPS URL.`)
+  }
+  if (value.protocol !== 'https:') throw new ConfigError(`${key} must be a valid HTTPS URL.`)
+  return value
 }
 
 function queueNames(env: NodeJS.ProcessEnv): string[] {
@@ -122,6 +139,12 @@ function bufferThresholds(env: NodeJS.ProcessEnv, names: string[]): Record<strin
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const blueskyHandle = env.BLUESKY_HANDLE?.trim()
+  const blueskyAppPassword = env.BLUESKY_APP_PASSWORD?.trim()
+  if (Boolean(blueskyHandle) !== Boolean(blueskyAppPassword)) {
+    throw new ConfigError('BLUESKY_HANDLE and BLUESKY_APP_PASSWORD must be configured together.')
+  }
+
   const userIds = required(env, 'ALLOWED_USER_IDS')
     .split(',')
     .map((value) => value.trim())
@@ -188,6 +211,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ...(tokenExpiresAt ? { tokenExpiresAt } : {}),
     },
     site: {
+      feedUrl: httpsUrl(env, 'BLOG_FEED_URL'),
+      publicUrl: httpsUrl(env, 'BLOG_PUBLIC_URL'),
       authorName: required(env, 'BLOG_AUTHOR_NAME'),
       authorEmail: required(env, 'BLOG_AUTHOR_EMAIL'),
     },
@@ -207,6 +232,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       lowBufferThresholds: bufferThresholds(env, names),
       lowBufferCooldownMinutes,
     },
+    ...(blueskyHandle && blueskyAppPassword
+      ? { bluesky: { handle: blueskyHandle, appPassword: blueskyAppPassword } }
+      : {}),
   }
 }
 

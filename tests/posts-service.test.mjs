@@ -16,6 +16,8 @@ const env = {
   DRAFTS_REPO: 'owner/drafts',
   BLOG_PAT: 'fixture-token',
   PUBLISH_WORKFLOW: 'publish.yml',
+  BLOG_FEED_URL: 'https://example.invalid/feed.json',
+  BLOG_PUBLIC_URL: 'https://example.invalid/',
   BLOG_AUTHOR_NAME: 'Test Author',
   BLOG_AUTHOR_EMAIL: 'test@example.invalid',
   QUEUE_DIR: 'queue',
