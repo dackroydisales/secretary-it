@@ -57,13 +57,6 @@ export function buildComposeModal(
       placeholder: 'Write your text. It will not be summarized or rewritten.',
     }),
     textInput({
-      id: 'description',
-      label: 'Optional author-written description',
-      style: TextInputStyle.Paragraph,
-      required: false,
-      maxLength: 300,
-    }),
-    textInput({
       id: 'tags',
       label: 'Optional comma-separated tags',
       style: TextInputStyle.Short,

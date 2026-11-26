@@ -39,7 +39,10 @@ function channelAllowed(config: Config, interaction: { channelId: string | null 
     || interaction.channelId === config.discord.contentChannelId
 }
 
-function bodyPreview(body: string, limit = 120): string {
+const QUEUE_PREVIEW_COUNT = 10
+const QUEUE_PREVIEW_CHARS = 60
+
+function bodyPreview(body: string, limit = QUEUE_PREVIEW_CHARS): string {
   const compact = body.trim().replace(/\s+/g, ' ')
   if (!compact) return '(empty body)'
   return compact.length > limit ? `${compact.slice(0, limit)}…` : compact
@@ -51,10 +54,10 @@ function queueSummary(
   previews: Array<{ id: string; status: string; title?: string; body: string }> = [],
 ): string {
   const previewById = new Map(previews.map((preview) => [preview.id, preview]))
-  const shown = ids.slice(0, 6)
+  const shown = ids.slice(0, QUEUE_PREVIEW_COUNT)
   const lines = shown.map((id, index) => {
     const preview = previewById.get(id)
-    const title = preview?.title ? ` — ${preview.title}` : ''
+    const title = preview?.title ? ` — ${bodyPreview(preview.title)}` : ''
     const body = preview?.status === 'ready' || preview?.status === 'published'
       ? `\n   Preview: ${bodyPreview(preview.body)}`
       : `\n   Source unavailable (${preview?.status ?? 'not loaded'}).`
@@ -71,7 +74,7 @@ async function queuePreviewList(
   ids: string[],
   selectedId?: string,
 ): Promise<QueuePreview[]> {
-  const previewIds = ids.slice(0, 6)
+  const previewIds = ids.slice(0, QUEUE_PREVIEW_COUNT)
   if (selectedId && !previewIds.includes(selectedId)) previewIds.push(selectedId)
   return Promise.all(previewIds.map(async (id) => {
     try {
@@ -95,7 +98,7 @@ function helpText(config: Config): string {
     '**Commands**',
     '`/post queue:<name>` opens a compose form. Review the Markdown preview, then choose Save privately.',
     '`/essay queue:<name> file:<.md>` accepts a Markdown file. It sets status to ready, removes pubDate, and rejects published status.',
-    '`/queue show name:<name>` shows IDs and queue controls. `/status` shows pause state and regular/reserve counts.',
+    '`/queue show name:<name>` shows the first 10 queued IDs with authored title/body previews and controls. `/status` shows pause state and regular/reserve counts.',
     '`/queue add name:<name> id:<id>` queues or moves an existing draft. Emergency queues accept only evergreen drafts with a matching queue hint.',
     '`/retract id:<id> requeue:<true|false>` requests a private workflow retraction after confirmation.',
     'Use `/post evergreen:true` or `evergreen: true` in an essay attachment to mark a draft for an emergency shelf.',
@@ -111,7 +114,7 @@ function helpText(config: Config): string {
     '',
     '**Titles, descriptions, and tags**',
     ...titlePolicies,
-    'Descriptions and tags are optional and author-written. `/post` tags are comma-separated (up to 10).',
+    'Tags on `/post` are optional and comma-separated (up to 10). `/essay` attachments can include an author-written description and tags.',
     'The bot never writes or generates post prose, titles, or descriptions.',
   ].join('\n')
 }
@@ -161,14 +164,6 @@ function queueActionButtons(input: {
   )
 
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`qact:up:${interactionUser}:${queueIndex}:${configVersion}:${id}`)
-      .setLabel('Up')
-      .setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId(`qact:down:${interactionUser}:${queueIndex}:${configVersion}:${id}`)
-      .setLabel('Down')
-      .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setURL(editUrl.toString())
       .setLabel('Edit in GitHub')
@@ -386,7 +381,11 @@ async function handleCommand(
     return
   }
 
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+  await interaction.deferReply({
+    flags: interaction.commandName === 'queue'
+      ? MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds
+      : MessageFlags.Ephemeral,
+  })
   try {
     if (interaction.commandName === 'queue') {
       if (interaction.options.getSubcommand() !== 'show') {
@@ -530,10 +529,10 @@ async function handleQueueButton(
   interaction: ButtonInteraction,
   dependencies: HandlerDependencies,
 ): Promise<void> {
-  const { config, queues, store } = dependencies
-  const match = /^qact:(up|down|remove):(\d{17,20}):(\d{1,2}):([a-f0-9]{8}):(p-[a-f0-9]{12})$/
+  const { config, queues } = dependencies
+  const match = /^qact:remove:(\d{17,20}):(\d{1,2}):([a-f0-9]{8}):(p-[a-f0-9]{12})$/
     .exec(interaction.customId)
-  if (!match || match[2] !== interaction.user.id || !isAuthorized(config, interaction.user.id)) {
+  if (!match || match[1] !== interaction.user.id || !isAuthorized(config, interaction.user.id)) {
     await interaction.reply({
       content: 'This queue action is not available to this account.',
       flags: MessageFlags.Ephemeral,
@@ -548,17 +547,16 @@ async function handleQueueButton(
     return
   }
 
-  const action = match[1]
   const queueNames = queues.listNames()
-  if (match[4] !== queueConfigVersion(queueNames)) {
+  if (match[3] !== queueConfigVersion(queueNames)) {
     await interaction.reply({
       content: 'Queue configuration changed. Run `/queue` again.',
       flags: MessageFlags.Ephemeral,
     })
     return
   }
-  const queueName = queueNames[Number(match[3])]
-  const id = match[5]
+  const queueName = queueNames[Number(match[2])]
+  const id = match[4]
   if (!queueName) {
     await interaction.reply({
       content: 'That queue is no longer configured.',
@@ -567,56 +565,21 @@ async function handleQueueButton(
     return
   }
 
-  if (action === 'remove') {
-    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`qconfirm:remove:${interaction.user.id}:${match[3]}:${match[4]}:${id}`)
-        .setLabel('Confirm removal')
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId(`qconfirm:cancel:${interaction.user.id}:${match[3]}:${match[4]}:${id}`)
-        .setLabel('Cancel')
-        .setStyle(ButtonStyle.Secondary),
-    )
-    await interaction.reply({
-      content: `Return \`${id}\` to draft status and remove it from the queue?`,
-      components: [row],
-      flags: MessageFlags.Ephemeral,
-    })
-    return
-  }
-
-  await interaction.deferUpdate()
-  try {
-    await queues.move(queueName, id, action === 'up' ? -1 : 1)
-    store.audit({
-      actor: interaction.user.id,
-      action: `queue_${action}`,
-      detail: `${queueName}:${id}`,
-    })
-    const entry = (await queues.list()).find((candidate) => candidate.name === queueName)
-    await interaction.editReply({
-      content: entry
-        ? queueSummary(entry.name, entry.ids, await queuePreviewList(queues, entry.ids))
-        : 'Queue updated.',
-      components: entry
-        ? queueComponents({
-          config,
-          interactionUser: interaction.user.id,
-          queueNames: queues.listNames(),
-          queueName,
-          ids: entry.ids,
-          selectedId: id,
-        })
-        : [],
-      allowedMentions: { parse: [] },
-    })
-  } catch (error) {
-    const message = error instanceof Error && error.name === 'QueueOperationError'
-      ? error.message
-      : 'Queue update failed. The current order was left unchanged.'
-    await interaction.editReply({ content: message })
-  }
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`qconfirm:remove:${interaction.user.id}:${match[2]}:${match[3]}:${id}`)
+      .setLabel('Confirm removal')
+      .setStyle(ButtonStyle.Danger),
+    new ButtonBuilder()
+      .setCustomId(`qconfirm:cancel:${interaction.user.id}:${match[2]}:${match[3]}:${id}`)
+      .setLabel('Cancel')
+      .setStyle(ButtonStyle.Secondary),
+  )
+  await interaction.reply({
+    content: `Return \`${id}\` to draft status and remove it from the queue?`,
+    components: [row],
+    flags: MessageFlags.Ephemeral,
+  })
 }
 
 async function handleQueueConfirmation(
@@ -716,7 +679,6 @@ async function handleComposeSubmit(
       ...(config.queues.titleRequired.has(queue)
         ? { title: interaction.fields.getTextInputValue('title') }
         : {}),
-      description: interaction.fields.getTextInputValue('description') || undefined,
       tags: parseTagList(interaction.fields.getTextInputValue('tags')),
       evergreen: match[4] === '1',
       body: normalized.markdown,
