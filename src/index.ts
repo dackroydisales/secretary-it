@@ -3,6 +3,7 @@ import { Client, GatewayIntentBits } from 'discord.js'
 import { ConfigError, loadConfig } from './config.ts'
 import { guardInteraction } from './discord/guard.ts'
 import { handleInteraction } from './discord/handlers.ts'
+import { registerCommands } from './discord/register.ts'
 import { StateStore } from './db/store.ts'
 import { LowBufferMonitor } from './jobs/low-buffer.ts'
 import { AnnouncementJob } from './jobs/announce.ts'
@@ -71,6 +72,9 @@ async function start(): Promise<void> {
     schedule.get(),
     posts.verifyConfiguration(),
   ])
+  if (process.env.REGISTER_COMMANDS_ON_START === 'true') {
+    await registerCommands(config)
+  }
   const notifyPrivateChannel = async (message: string) => {
     const channel = await client!.channels.fetch(config.discord.secretaryChannelId)
     if (!channel?.isTextBased() || !('send' in channel)) {
