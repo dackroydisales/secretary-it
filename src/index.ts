@@ -1,0 +1,135 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import { Client, GatewayIntentBits } from 'discord.js'
+import { loadConfig } from './config.ts'
+import { guardInteraction } from './discord/guard.ts'
+import { handleInteraction } from './discord/handlers.ts'
+import { StateStore } from './db/store.ts'
+import { LowBufferMonitor } from './jobs/low-buffer.ts'
+import { GitHubService } from './services/github.ts'
+import { PostService } from './services/posts.ts'
+import { QueueService } from './services/queues.ts'
+import { ScheduleService } from './services/schedule.ts'
+
+let store: StateStore | undefined
+let client: Client | undefined
+let fatalHandling = false
+
+function crashCount(): number {
+  const value = Number(store?.get('crash_count') ?? '0')
+  return Number.isSafeInteger(value) && value >= 0 ? value : 0
+}
+
+async function fatal(error: unknown, source: string): Promise<never> {
+  if (fatalHandling) process.exit(1)
+  fatalHandling = true
+
+  try {
+    store?.set('crash_count', String(crashCount() + 1))
+  } catch {
+    // Startup may fail before the persistent store is available.
+  }
+
+  console.error(`Fatal ${source} (${error instanceof Error ? error.name : 'unknown error'}).`)
+  try {
+    client?.destroy()
+    store?.close()
+  } catch {
+    // Preserve the original fatal exit.
+  }
+  process.exit(1)
+}
+
+async function start(): Promise<void> {
+  const config = loadConfig()
+  store = await StateStore.open(config.paths.databasePath)
+
+  const backoff = Math.min(2 ** crashCount(), 300)
+  if (backoff > 0) {
+    console.log(`Applying restart backoff (${backoff}s).`)
+    await delay(backoff * 1000)
+  }
+
+  client = new Client({ intents: [GatewayIntentBits.Guilds] })
+  const github = new GitHubService(config.repositories.token, {
+    name: config.site.authorName,
+    email: config.site.authorEmail,
+  })
+  const queues = new QueueService(config, github)
+  const schedule = new ScheduleService(config, github, store)
+  const posts = new PostService(config, github, queues, store)
+  await Promise.all([
+    schedule.get(),
+    posts.verifyConfiguration(),
+  ])
+  const lowBuffer = new LowBufferMonitor({
+    config,
+    queues,
+    store,
+    notify: async (message) => {
+      const channel = await client!.channels.fetch(config.discord.secretaryChannelId)
+      if (!channel?.isTextBased() || !('send' in channel)) {
+        throw new Error('Configured notification channel is unavailable.')
+      }
+      await channel.send({ content: message, allowedMentions: { parse: [] } })
+    },
+  })
+
+  client.on('interactionCreate', async (interaction) => {
+    await guardInteraction(interaction, () =>
+      handleInteraction(interaction, { config, queues, posts, schedule, github, store: store! }),
+    )
+  })
+  client.on('error', (error) => {
+    console.error(`Discord client error (${error.name}).`)
+  })
+
+  await client.login(config.discord.token)
+  store.set('started_at', String(Date.now()))
+  console.log('Discord client connected.')
+
+  const resetTimer = setTimeout(() => {
+    try {
+      store?.set('crash_count', '0')
+    } catch {
+      console.error('Could not reset persisted crash counter.')
+    }
+  }, 10 * 60 * 1000)
+  resetTimer.unref()
+
+  let checkingBuffer = false
+  const checkBuffer = async () => {
+    if (checkingBuffer) return
+    checkingBuffer = true
+    try {
+      await lowBuffer.check()
+    } catch (error) {
+      console.error(`Low-buffer monitor failed (${error instanceof Error ? error.name : 'unknown error'}).`)
+    } finally {
+      checkingBuffer = false
+    }
+  }
+  void checkBuffer()
+  const bufferTimer = setInterval(() => void checkBuffer(), 15 * 60 * 1000)
+  bufferTimer.unref()
+
+  process.on('unhandledRejection', (reason) => {
+    void fatal(reason, 'promise rejection')
+  })
+  process.on('uncaughtException', (error) => {
+    void fatal(error, 'exception')
+  })
+  process.on('SIGTERM', () => {
+    client?.destroy()
+    store?.close()
+    process.exit(0)
+  })
+  process.on('SIGINT', () => {
+    client?.destroy()
+    store?.close()
+    process.exit(0)
+  })
+}
+
+start().catch((error: unknown) => {
+  void fatal(error, 'startup')
+})

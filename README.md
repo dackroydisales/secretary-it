@@ -1,0 +1,44 @@
+# Secretary It
+
+Secretary It is a command-driven Discord bot for managing private content queues. It has no free-text agent; authorized slash commands and buttons are the only control surface.
+
+This repository contains no organization names, repository URLs, authored post titles, queue filenames, slot times, or credentials. Deployment-specific values are supplied through environment variables. Do not commit a real `.env` file.
+
+## Runtime
+
+- Node.js 26 or newer; the host runs TypeScript directly with Node's type stripping.
+- The Discord gateway uses only the `Guilds` intent. Message Content is not required.
+- Persistent SQLite state must live on the host's durable volume, outside the application checkout.
+- The database uses rollback-journal mode and full synchronous writes for compatibility with the host's persistent filesystem.
+
+## Development
+
+```sh
+npm ci
+npm test
+npm run typecheck
+npm start
+```
+
+`npm run register` is a separate, explicit command for updating guild slash commands; it is never run during bot startup.
+
+The current command surface is `/help`, `/status`, `/queue`, `/queue-add`, `/post`, and `/essay`. Queue views expose IDs only; authoring commands show a private canonical Markdown preview and require a separate confirmation before saving.
+
+`/post` offers a title only for configured title-required queues, and optional author-written description, tags, and evergreen eligibility. `/essay` accepts the same metadata in a Markdown attachment. Tags are stored as authored; the bot does not infer them from body text. A ready evergreen draft can be added to its configured reserve shelf with `/queue-add`.
+
+## Queue buffers
+
+Set `QUEUE_NAMES` to the base queues and `QUEUE_EMERGENCY_SUFFIX` to the suffix used for their reserve shelves. Set `TITLE_REQUIRED_QUEUES` and `TITLE_FORBIDDEN_QUEUES` to classify each base queue, and `LOW_BUFFER_THRESHOLDS` as comma-separated `<queue>:<count>` pairs.
+
+The buffer monitor warns when a regular queue reaches or falls below its configured threshold—even if its reserve shelf contains posts. It reports the reserve count separately, sends at most one warning per queue per day while the queue remains low, and resets the warning when the regular queue recovers. These are private, informational notices; they do not dispatch publishing actions and still work while publishing is paused.
+
+For formatting, `/help` shows the Discord Markdown rules in-app. Supported forms include `**bold**`, `*italic*`, `` `inline code` ``, fenced code, `> quote`, `- list`, and `[label](https://example.com)`. `/post` normalizes Discord underline, spoiler, subtext, and multiline quote markers and previews those changes. `/essay` is Markdown input and is not rewritten.
+
+Copy `.env.example` to a local, ignored `.env` only for development. Use disposable credentials and a test server. Never put tokens in source files, test fixtures, logs, or messages.
+
+## Safety
+
+- Every interaction is checked against `ALLOWED_USER_IDS` before it can read or mutate state.
+- Private compose text is stored only in the configured private persistence locations.
+- User-authored content is never summarized, retitled, or rewritten by this bot.
+- Publishing, force-publishing, and retracting are delegated to the private control workflow; the bot does not stamp publication metadata.

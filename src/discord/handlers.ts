@@ -1,0 +1,838 @@
+import { createHash } from 'node:crypto'
+import {
+  ActionRowBuilder,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  MessageFlags,
+  StringSelectMenuBuilder,
+} from 'discord.js'
+import type {
+  ButtonInteraction,
+  ChatInputCommandInteraction,
+  Interaction,
+  ModalSubmitInteraction,
+  StringSelectMenuInteraction,
+} from 'discord.js'
+import type { Config } from '../config.ts'
+import { isAuthorized } from '../config.ts'
+import type { StateStore } from '../db/store.ts'
+import { createPostId, PostIdSchema } from '../post-id.ts'
+import type { QueueService } from '../services/queues.ts'
+import type { PostService } from '../services/posts.ts'
+import type { ScheduleService } from '../services/schedule.ts'
+import type { GitHubService } from '../services/github.ts'
+import {
+  DraftQueueError,
+  DraftValidationError,
+  makeReadyDraft,
+  parseTagList,
+  parseAndSanitizeAttachment,
+  serializeDraft,
+} from '../services/posts.ts'
+import { normalizeDiscordMarkdown } from '../markdown.ts'
+import { buildComposeModal } from './modals.ts'
+
+function channelAllowed(config: Config, interaction: { channelId: string | null }): boolean {
+  return interaction.channelId === config.discord.secretaryChannelId
+    || interaction.channelId === config.discord.contentChannelId
+}
+
+function queueSummary(
+  name: string,
+  ids: string[],
+  limit = 18,
+): string {
+  const head = ids.slice(0, limit)
+  const lines = head.map((id, index) => `${index + 1}. \`${id}\``)
+  if (ids.length > limit) lines.push(`…and ${ids.length - limit} more.`)
+  return [`**${name}** — ${ids.length} item(s)`, ...lines].join('\n')
+}
+
+function queueConfigVersion(names: string[]): string {
+  return createHash('sha256').update(names.join('\0')).digest('hex').slice(0, 8)
+}
+
+function helpText(config: Config): string {
+  const titlePolicies = [
+    ...[...config.queues.titleForbidden].map((queue) => `• \`${queue}\`: no title`),
+    ...[...config.queues.titleRequired].map((queue) => `• \`${queue}\`: author-written title required`),
+  ]
+  return [
+    '**Commands**',
+    '`/post queue:<name>` opens a compose form. Review the Markdown preview, then choose Save privately.',
+    '`/essay queue:<name> file:<.md>` accepts a Markdown file. It sets status to ready, removes pubDate, and rejects published status.',
+    '`/queue name:<name>` shows IDs and queue controls. `/status` shows pause state and regular/reserve counts.',
+    '`/queue-add name:<name> id:<id>` adds a ready draft. Emergency queues accept only evergreen drafts with a matching queue hint.',
+    '`/retract id:<id> requeue:<true|false>` requests a private workflow retraction after confirmation.',
+    'Use `/post evergreen:true` or `evergreen: true` in an essay attachment to mark a draft for an emergency shelf.',
+    'Low-buffer warnings use configured thresholds for regular queues; reserve stock is reported separately and never suppresses the warning.',
+    '',
+    '**Markdown formatting**',
+    '`**bold**`, `*italic*`, `` `inline code` ``, triple-backtick code fences, `> quote`, `- list`, and `[label](https://example.com)` work.',
+    'Single newlines are preserved as line breaks.',
+    '`__underline__` becomes `<u>underline</u>`. `||spoiler||` loses its markers and becomes visible text.',
+    '`-# small text` loses the prefix. `>>> quote` becomes a multiline blockquote.',
+    'These Discord-only conversions apply to `/post`; `/essay` attachments are treated as Markdown and are not rewritten.',
+    '',
+    '**Titles, descriptions, and tags**',
+    ...titlePolicies,
+    'Descriptions and tags are optional and author-written. `/post` tags are comma-separated (up to 10).',
+    'The bot never writes or generates post prose, titles, or descriptions.',
+  ].join('\n')
+}
+
+function queueComponents(input: {
+  config: Config
+  interactionUser: string
+  queueNames: string[]
+  queueName: string
+  ids: string[]
+}) {
+  const { config, interactionUser, queueNames, queueName, ids } = input
+  const queueIndex = queueNames.indexOf(queueName)
+  const configVersion = queueConfigVersion(queueNames)
+  if (queueIndex < 0 || ids.length === 0) return []
+
+  const selector = new StringSelectMenuBuilder()
+    .setCustomId(`qsel:${interactionUser}:${queueIndex}:${configVersion}`)
+    .setPlaceholder('Select an ID for queue actions')
+    .setMinValues(1)
+    .setMaxValues(1)
+    .addOptions(ids.slice(0, 25).map((id, index) => ({
+      label: id,
+      value: id,
+      description: `Position ${index + 1}`,
+    })))
+
+  return [
+    new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(selector),
+  ]
+}
+
+function queueActionButtons(input: {
+  config: Config
+  interactionUser: string
+  queueNames: string[]
+  queueName: string
+  id: string
+}) {
+  const { config, interactionUser, queueNames, queueName, id } = input
+  const queueIndex = queueNames.indexOf(queueName)
+  const configVersion = queueConfigVersion(queueNames)
+  const editUrl = new URL(
+    `https://github.com/${encodeURIComponent(config.repositories.drafts.owner)}/${encodeURIComponent(config.repositories.drafts.name)}/edit/${config.repositories.draftsBranch.split('/').map(encodeURIComponent).join('/')}/${config.paths.draftsDir.replace(/^\/+|\/+$/g, '').split('/').map(encodeURIComponent).join('/')}/${encodeURIComponent(id)}.md`,
+  )
+
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`qact:up:${interactionUser}:${queueIndex}:${configVersion}:${id}`)
+      .setLabel('Up')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(`qact:down:${interactionUser}:${queueIndex}:${configVersion}:${id}`)
+      .setLabel('Down')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setURL(editUrl.toString())
+      .setLabel('Edit in GitHub')
+      .setStyle(ButtonStyle.Link),
+    new ButtonBuilder()
+      .setCustomId(`qact:remove:${interactionUser}:${queueIndex}:${configVersion}:${id}`)
+      .setLabel('Remove')
+      .setStyle(ButtonStyle.Danger),
+  )
+}
+
+function elapsedSinceBoot(value: string | undefined): string {
+  if (!value) return 'starting'
+  const start = Number(value)
+  if (!Number.isFinite(start)) return 'unknown'
+  const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000))
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+}
+
+type HandlerDependencies = {
+  config: Config
+  queues: QueueService
+  posts: PostService
+  schedule: ScheduleService
+  github: GitHubService
+  store: StateStore
+}
+
+function addComposeButtons(ownerId: string, id: string) {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`compose:save:${ownerId}:${id}`)
+      .setLabel('Save privately')
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId(`compose:cancel:${ownerId}:${id}`)
+      .setLabel('Cancel')
+      .setStyle(ButtonStyle.Secondary),
+  )
+}
+
+async function handleCommand(
+  interaction: ChatInputCommandInteraction,
+  dependencies: HandlerDependencies,
+): Promise<void> {
+  const { config, queues, store, schedule } = dependencies
+
+  if (!isAuthorized(config, interaction.user.id)) {
+    await interaction.reply({
+      content: 'You are not authorized to use this bot.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  if (!channelAllowed(config, interaction)) {
+    await interaction.reply({
+      content: 'Use this command in a configured bot channel.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  if (interaction.commandName === 'post') {
+    const queue = interaction.options.getString('queue', true)
+    if (!config.queues.names.includes(queue)) {
+      await interaction.reply({
+        content: 'That queue is not configured for composing.',
+        flags: MessageFlags.Ephemeral,
+      })
+      return
+    }
+    await interaction.showModal(buildComposeModal(
+      config,
+      interaction,
+      queue,
+      interaction.options.getBoolean('evergreen') ?? false,
+    ))
+    return
+  }
+
+  if (interaction.commandName === 'essay') {
+    const queue = interaction.options.getString('queue', true)
+    const attachment = interaction.options.getAttachment('file', true)
+    if (!config.queues.names.includes(queue)) {
+      await interaction.reply({
+        content: 'That queue is not configured for composing.',
+        flags: MessageFlags.Ephemeral,
+      })
+      return
+    }
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+    try {
+      if (!attachment.name.toLowerCase().endsWith('.md') || attachment.size > 1_000_000) {
+        await interaction.editReply('Attach a Markdown file smaller than 1 MB.')
+        return
+      }
+      const url = new URL(attachment.url)
+      if (
+        url.protocol !== 'https:'
+        || !['cdn.discordapp.com', 'media.discordapp.net'].includes(url.hostname)
+      ) {
+        await interaction.editReply('That attachment URL is not accepted.')
+        return
+      }
+      const response = await fetch(url, { signal: AbortSignal.timeout(15_000) })
+      if (!response.ok) {
+        await interaction.editReply('The attachment could not be downloaded.')
+        return
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (bytes.byteLength > 1_000_000) {
+        await interaction.editReply('Attach a Markdown file smaller than 1 MB.')
+        return
+      }
+
+      let source: string
+      try {
+        source = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      } catch {
+        await interaction.editReply('The attachment must be valid UTF-8 Markdown.')
+        return
+      }
+
+      const draft = parseAndSanitizeAttachment(source, queue, config)
+      const id = createPostId()
+      store.saveDraft({
+        id,
+        title: draft.data.title,
+        body: draft.body,
+        queue,
+        description: draft.data.description,
+        tags: draft.data.tags,
+        evergreen: draft.data.evergreen,
+        status: 'compose',
+      })
+      const preview = serializeDraft(draft.data, draft.body)
+      await interaction.editReply({
+        content: 'Review the sanitized Markdown attachment. `status` is set to ready and `pubDate` is omitted. Nothing has been sent to GitHub yet. Choose **Save privately** to continue, or cancel.',
+        files: [new AttachmentBuilder(Buffer.from(preview, 'utf8'), { name: `${id}.md` })],
+        components: [addComposeButtons(interaction.user.id, id)],
+      })
+    } catch (error) {
+      const message = error instanceof DraftValidationError
+        ? error.message
+        : 'The attachment could not be prepared. It was not sent to GitHub.'
+      await interaction.editReply(message)
+    }
+    return
+  }
+
+  if (interaction.commandName === 'help') {
+    await interaction.reply({
+      content: helpText(config),
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  if (interaction.commandName === 'retract') {
+    const id = interaction.options.getString('id', true)
+    const requeue = interaction.options.getBoolean('requeue') ?? false
+    if (!PostIdSchema.safeParse(id).success) {
+      await interaction.reply({ content: 'That ID is invalid.', flags: MessageFlags.Ephemeral })
+      return
+    }
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`retract:confirm:${interaction.user.id}:${id}:${requeue ? '1' : '0'}`)
+        .setLabel('Confirm retract')
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId(`retract:cancel:${interaction.user.id}:${id}:${requeue ? '1' : '0'}`)
+        .setLabel('Cancel')
+        .setStyle(ButtonStyle.Secondary),
+    )
+    await interaction.reply({
+      content: `Request private retraction of \`${id}\`? The workflow restores a private draft before removing the public page${requeue ? ' and queues the draft at the regular head' : ''}.`,
+      components: [row],
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  if (interaction.commandName === 'queue-add') {
+    const name = interaction.options.getString('name', true)
+    const id = interaction.options.getString('id', true)
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+    try {
+      await queues.add(name, id)
+      store.audit({ actor: interaction.user.id, action: 'queue_add', detail: `${name}:${id}` })
+      await interaction.editReply(`Added \`${id}\` to \`${name}\`.`)
+    } catch (error) {
+      const message = error instanceof Error && error.name === 'QueueOperationError'
+        ? error.message
+        : 'Could not add that draft. Check that it is ready, correctly assigned, and eligible for this queue.'
+      await interaction.editReply(message)
+    }
+    return
+  }
+
+  if (interaction.commandName !== 'status' && interaction.commandName !== 'queue') {
+    await interaction.reply({
+      content: 'That command is not available yet.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+  try {
+    if (interaction.commandName === 'queue') {
+      const name = interaction.options.getString('name', true)
+      const entries = await queues.list()
+      const entry = entries.find((candidate) => candidate.name === name)
+      if (!entry) {
+        await interaction.editReply('That queue is not configured.')
+        return
+      }
+      await interaction.editReply({
+        content: queueSummary(entry.name, entry.ids),
+        components: queueComponents({
+          config,
+          interactionUser: interaction.user.id,
+          queueNames: queues.listNames(),
+          queueName: entry.name,
+          ids: entry.ids,
+        }),
+      })
+      return
+    }
+
+    const [entries, scheduleState] = await Promise.all([
+      queues.list(),
+      schedule.get(),
+    ])
+    const queueLines = entries.map((entry) => entry.emergency
+      ? `${entry.name}: ${entry.ids.length} reserve`
+      : `${entry.name}: ${entry.ids.length} regular (low warning at ${config.queues.lowBufferThresholds[entry.name]})`)
+    const expiresAt = config.repositories.tokenExpiresAt
+    const tokenStatus = expiresAt
+      ? (expiresAt.getTime() <= Date.now()
+        ? `expired ${expiresAt.toISOString().slice(0, 10)}`
+        : `expires ${expiresAt.toISOString().slice(0, 10)}`)
+      : 'not configured'
+    await interaction.editReply([
+      `Service: online`,
+      `Uptime: ${elapsedSinceBoot(store.get('started_at'))}`,
+      `Publishing schedule: ${scheduleState.paused ? 'paused' : 'active'}`,
+      `Repository token: ${tokenStatus}`,
+      ...queueLines,
+    ].join('\n'))
+  } catch (error) {
+    const kind = error instanceof Error ? error.name : 'unknown'
+    console.error(`Command failed (${interaction.commandName}; ${kind}).`)
+    await interaction.editReply('Could not read service state. Please try again.')
+  }
+}
+
+async function handleQueueSelect(
+  interaction: StringSelectMenuInteraction,
+  dependencies: HandlerDependencies,
+): Promise<void> {
+  const { config, queues } = dependencies
+  const match = /^qsel:(\d{17,20}):(\d{1,2}):([a-f0-9]{8})$/.exec(interaction.customId)
+  if (!match || match[1] !== interaction.user.id || !isAuthorized(config, interaction.user.id)) {
+    await interaction.reply({
+      content: 'This queue action is not available to this account.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+  if (!channelAllowed(config, interaction)) {
+    await interaction.reply({
+      content: 'Use this action in a configured bot channel.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  const queueNames = queues.listNames()
+  if (match[3] !== queueConfigVersion(queueNames)) {
+    await interaction.reply({
+      content: 'Queue configuration changed. Run `/queue` again.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+  const queueName = queueNames[Number(match[2])]
+  const id = interaction.values[0]
+  await interaction.deferUpdate()
+  try {
+    const entry = (await queues.list()).find((candidate) => candidate.name === queueName)
+    if (!entry || !entry.ids.includes(id)) {
+      await interaction.editReply({
+        content: 'That queue entry changed. Run `/queue` again.',
+        components: [],
+      })
+      return
+    }
+    await interaction.editReply({
+      content: `${queueSummary(entry.name, entry.ids)}\n\nSelected: \`${id}\``,
+      components: [
+        queueComponents({
+          config,
+          interactionUser: interaction.user.id,
+          queueNames,
+          queueName,
+          ids: entry.ids,
+        })[0],
+        queueActionButtons({
+          config,
+          interactionUser: interaction.user.id,
+          queueNames,
+          queueName,
+          id,
+        }),
+      ],
+    })
+  } catch {
+    await interaction.editReply({
+      content: 'Could not read that queue. Please try again.',
+      components: [],
+    })
+  }
+}
+
+async function handleQueueButton(
+  interaction: ButtonInteraction,
+  dependencies: HandlerDependencies,
+): Promise<void> {
+  const { config, queues, store } = dependencies
+  const match = /^qact:(up|down|remove):(\d{17,20}):(\d{1,2}):([a-f0-9]{8}):(p-[a-f0-9]{12})$/
+    .exec(interaction.customId)
+  if (!match || match[2] !== interaction.user.id || !isAuthorized(config, interaction.user.id)) {
+    await interaction.reply({
+      content: 'This queue action is not available to this account.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+  if (!channelAllowed(config, interaction)) {
+    await interaction.reply({
+      content: 'Use this action in a configured bot channel.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  const action = match[1]
+  const queueNames = queues.listNames()
+  if (match[4] !== queueConfigVersion(queueNames)) {
+    await interaction.reply({
+      content: 'Queue configuration changed. Run `/queue` again.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+  const queueName = queueNames[Number(match[3])]
+  const id = match[5]
+  if (!queueName) {
+    await interaction.reply({
+      content: 'That queue is no longer configured.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  if (action === 'remove') {
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`qconfirm:remove:${interaction.user.id}:${match[3]}:${match[4]}:${id}`)
+        .setLabel('Confirm removal')
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId(`qconfirm:cancel:${interaction.user.id}:${match[3]}:${match[4]}:${id}`)
+        .setLabel('Cancel')
+        .setStyle(ButtonStyle.Secondary),
+    )
+    await interaction.reply({
+      content: `Return \`${id}\` to draft status and remove it from the queue?`,
+      components: [row],
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  await interaction.deferUpdate()
+  try {
+    await queues.move(queueName, id, action === 'up' ? -1 : 1)
+    store.audit({
+      actor: interaction.user.id,
+      action: `queue_${action}`,
+      detail: `${queueName}:${id}`,
+    })
+    const entry = (await queues.list()).find((candidate) => candidate.name === queueName)
+    await interaction.editReply({
+      content: entry ? queueSummary(entry.name, entry.ids) : 'Queue updated.',
+      components: entry
+        ? queueComponents({
+          config,
+          interactionUser: interaction.user.id,
+          queueNames: queues.listNames(),
+          queueName,
+          ids: entry.ids,
+        })
+        : [],
+    })
+  } catch (error) {
+    const message = error instanceof Error && error.name === 'QueueOperationError'
+      ? error.message
+      : 'Queue update failed. The current order was left unchanged.'
+    await interaction.editReply({ content: message })
+  }
+}
+
+async function handleQueueConfirmation(
+  interaction: ButtonInteraction,
+  dependencies: HandlerDependencies,
+): Promise<void> {
+  const { config, queues, store } = dependencies
+  const match = /^qconfirm:(remove|cancel):(\d{17,20}):(\d{1,2}):([a-f0-9]{8}):(p-[a-f0-9]{12})$/
+    .exec(interaction.customId)
+  if (!match || match[2] !== interaction.user.id || !isAuthorized(config, interaction.user.id)) {
+    await interaction.reply({
+      content: 'This queue action is not available to this account.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+  if (!channelAllowed(config, interaction)) {
+    await interaction.reply({
+      content: 'Use this action in a configured bot channel.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  await interaction.deferUpdate()
+  const action = match[1]
+  const queueNames = queues.listNames()
+  if (match[4] !== queueConfigVersion(queueNames)) {
+    await interaction.editReply({
+      content: 'Queue configuration changed. Run `/queue` again.',
+      components: [],
+    })
+    return
+  }
+  const queueName = queueNames[Number(match[3])]
+  const id = match[5]
+  if (action === 'cancel') {
+    await interaction.editReply({ content: 'Removal canceled.', components: [] })
+    return
+  }
+  if (!queueName) {
+    await interaction.editReply({ content: 'That queue is no longer configured.', components: [] })
+    return
+  }
+
+  try {
+    await queues.remove(queueName, id)
+    store.audit({ actor: interaction.user.id, action: 'queue_remove', detail: `${queueName}:${id}` })
+    await interaction.editReply({
+      content: `Returned \`${id}\` to draft status and removed it from the queue.`,
+      components: [],
+    })
+  } catch {
+    await interaction.editReply({
+      content: 'Removal did not complete. The entry may remain in its queue; retry after checking `/queue`.',
+      components: [],
+    })
+  }
+}
+
+async function handleComposeSubmit(
+  interaction: ModalSubmitInteraction,
+  dependencies: HandlerDependencies,
+): Promise<void> {
+  const { config, store } = dependencies
+  const match = /^compose:([a-z][a-z0-9_-]{0,31}):(\d{17,20}):(p-[a-f0-9]{12}):([01])$/
+    .exec(interaction.customId)
+  if (!match || match[2] !== interaction.user.id || !isAuthorized(config, interaction.user.id)) {
+    await interaction.reply({
+      content: 'This compose form is not available to this account.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+  if (!channelAllowed(config, interaction)) {
+    await interaction.reply({
+      content: 'Use this form in a configured bot channel.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  const queue = match[1]
+  if (!config.queues.names.includes(queue)) {
+    await interaction.reply({
+      content: 'That queue is no longer configured.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  let draft
+  try {
+    const normalized = normalizeDiscordMarkdown(interaction.fields.getTextInputValue('body'))
+    draft = makeReadyDraft({
+      queue,
+      ...(config.queues.titleRequired.has(queue)
+        ? { title: interaction.fields.getTextInputValue('title') }
+        : {}),
+      description: interaction.fields.getTextInputValue('description') || undefined,
+      tags: parseTagList(interaction.fields.getTextInputValue('tags')),
+      evergreen: match[4] === '1',
+      body: normalized.markdown,
+    }, config)
+    store.saveDraft({
+      id: match[3],
+      title: draft.data.title,
+      body: draft.body,
+      queue,
+      description: draft.data.description,
+      tags: draft.data.tags,
+      evergreen: draft.data.evergreen,
+      status: 'compose',
+    })
+
+    const preview = serializeDraft(draft.data, draft.body)
+    const notices = normalized.notices.length
+      ? `\n\n**Formatting notes**\n${normalized.notices.map((notice) => `• ${notice}`).join('\n')}`
+      : ''
+    await interaction.reply({
+      content: `Review the canonical Markdown attachment. Nothing has been sent to GitHub yet. Choose **Save privately** to continue, or cancel.${notices}`,
+      files: [new AttachmentBuilder(Buffer.from(preview, 'utf8'), { name: `${match[3]}.md` })],
+      components: [addComposeButtons(interaction.user.id, match[3])],
+      flags: MessageFlags.Ephemeral,
+    })
+  } catch (error) {
+    const message = error instanceof DraftValidationError
+      ? error.message
+      : 'The compose form could not be prepared. Your text was not sent to GitHub.'
+    await interaction.reply({ content: message, flags: MessageFlags.Ephemeral })
+  }
+}
+
+async function handleComposeButton(
+  interaction: ButtonInteraction,
+  dependencies: HandlerDependencies,
+): Promise<void> {
+  const { config, posts, store } = dependencies
+  const match = /^compose:(save|cancel):(\d{17,20}):(p-[a-f0-9]{12})$/
+    .exec(interaction.customId)
+  if (!match || match[2] !== interaction.user.id || !isAuthorized(config, interaction.user.id)) {
+    await interaction.reply({
+      content: 'This compose action is not available to this account.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+  if (
+    interaction.channelId !== config.discord.secretaryChannelId
+    && interaction.channelId !== config.discord.contentChannelId
+  ) {
+    await interaction.reply({
+      content: 'This action must be used in a configured bot channel.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  const [, action, , id] = match
+  if (action === 'cancel') {
+    await interaction.deferUpdate()
+    store.deleteDraft(id)
+    await interaction.editReply({
+      content: 'Compose canceled; the local recovery copy was removed.',
+      components: [],
+      attachments: [],
+    })
+    return
+  }
+
+  const saved = store.getDraft(id)
+  if (!saved || !saved.queue || !['compose', 'retry'].includes(saved.status)) {
+    await interaction.reply({
+      content: 'The local compose record is no longer available. Reopen the form to retry.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  await interaction.deferUpdate()
+  try {
+    const result = await posts.create({
+      queue: saved.queue,
+      title: saved.title ?? undefined,
+      description: saved.description ?? undefined,
+      body: saved.body,
+      tags: JSON.parse(saved.tags_json) as string[],
+      evergreen: Boolean(saved.evergreen),
+    }, id)
+    store.deleteDraft(id)
+    await interaction.editReply({
+      content: `Saved privately and queued as \`${result.id}\`.`,
+      components: [],
+    })
+  } catch (error) {
+    if (error instanceof DraftQueueError) {
+      await interaction.editReply({
+        content: `The draft is saved privately as \`${error.id}\`, but queueing needs a retry. Your local recovery copy is retained; press **Save privately** again.`,
+        components: [addComposeButtons(interaction.user.id, id)],
+      })
+      return
+    }
+
+    const kind = error instanceof Error ? error.name : 'unknown'
+    console.error(`Private draft save failed (${kind}).`)
+    await interaction.editReply({
+      content: 'Private save failed. Your local recovery copy is retained; press **Save privately** to retry.',
+      components: [addComposeButtons(interaction.user.id, id)],
+    })
+  }
+}
+
+async function handleRetractButton(
+  interaction: ButtonInteraction,
+  dependencies: HandlerDependencies,
+): Promise<void> {
+  const { config, github, store } = dependencies
+  const match = /^retract:(confirm|cancel):(\d{17,20}):(p-[a-f0-9]{12}):([01])$/
+    .exec(interaction.customId)
+  if (!match || match[2] !== interaction.user.id || !isAuthorized(config, interaction.user.id)) {
+    await interaction.reply({
+      content: 'This retraction action is not available to this account.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+  if (!channelAllowed(config, interaction)) {
+    await interaction.reply({
+      content: 'Use this action in a configured bot channel.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
+
+  await interaction.deferUpdate()
+  if (match[1] === 'cancel') {
+    await interaction.editReply({ content: 'Retraction canceled.', components: [] })
+    return
+  }
+
+  const id = match[3]
+  const requeue = match[4] === '1'
+  try {
+    await github.dispatchWorkflow({
+      repository: config.repositories.control,
+      workflow: config.repositories.publishWorkflow,
+      branch: config.repositories.controlBranch,
+      inputs: { action: 'retract', slug: id, requeue },
+    })
+    store.audit({
+      actor: interaction.user.id,
+      action: 'retract_dispatched',
+      detail: `${id}:${requeue}`,
+    })
+    await interaction.editReply({
+      content: `Private retraction workflow requested for \`${id}\`. Check the private Actions run.`,
+      components: [],
+    })
+  } catch (error) {
+    const kind = error instanceof Error ? error.name : 'unknown'
+    console.error(`Retraction dispatch failed (${kind}).`)
+    await interaction.editReply({
+      content: 'Retraction was not dispatched. The published post was not changed by this bot.',
+      components: [],
+    })
+  }
+}
+
+export async function handleInteraction(
+  interaction: Interaction,
+  dependencies: HandlerDependencies,
+): Promise<void> {
+  if (interaction.isChatInputCommand()) {
+    await handleCommand(interaction, dependencies)
+  } else if (interaction.isModalSubmit() && interaction.customId.startsWith('compose:')) {
+    await handleComposeSubmit(interaction, dependencies)
+  } else if (interaction.isButton() && interaction.customId.startsWith('compose:')) {
+    await handleComposeButton(interaction, dependencies)
+  } else if (interaction.isStringSelectMenu() && interaction.customId.startsWith('qsel:')) {
+    await handleQueueSelect(interaction, dependencies)
+  } else if (interaction.isButton() && interaction.customId.startsWith('qact:')) {
+    await handleQueueButton(interaction, dependencies)
+  } else if (interaction.isButton() && interaction.customId.startsWith('qconfirm:')) {
+    await handleQueueConfirmation(interaction, dependencies)
+  } else if (interaction.isButton() && interaction.customId.startsWith('retract:')) {
+    await handleRetractButton(interaction, dependencies)
+  }
+}
