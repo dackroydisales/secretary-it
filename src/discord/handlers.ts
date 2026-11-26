@@ -122,14 +122,15 @@ function queueComponents(input: {
   queueNames: string[]
   queueName: string
   ids: string[]
+  selectedId?: string
 }) {
-  const { config, interactionUser, queueNames, queueName, ids } = input
+  const { config, interactionUser, queueNames, queueName, ids, selectedId } = input
   const queueIndex = queueNames.indexOf(queueName)
   const configVersion = queueConfigVersion(queueNames)
   if (queueIndex < 0 || ids.length === 0) return []
 
   const selector = new StringSelectMenuBuilder()
-    .setCustomId(`qsel:${interactionUser}:${queueIndex}:${configVersion}`)
+    .setCustomId(`qsel:${interactionUser}:${queueName}:${configVersion}`)
     .setPlaceholder('Select an ID for queue actions')
     .setMinValues(1)
     .setMaxValues(1)
@@ -137,6 +138,7 @@ function queueComponents(input: {
       label: id,
       value: id,
       description: `Position ${index + 1}`,
+      default: id === selectedId,
     })))
 
   return [
@@ -445,7 +447,7 @@ async function handleQueueSelect(
   dependencies: HandlerDependencies,
 ): Promise<void> {
   const { config, queues } = dependencies
-  const match = /^qsel:(\d{17,20}):(\d{1,2}):([a-f0-9]{8})$/.exec(interaction.customId)
+  const match = /^qsel:(\d{17,20}):([a-z][a-z0-9_-]{0,55}):([a-f0-9]{8})$/.exec(interaction.customId)
   if (!match || match[1] !== interaction.user.id || !isAuthorized(config, interaction.user.id)) {
     await interaction.reply({
       content: 'This queue action is not available to this account.',
@@ -469,7 +471,14 @@ async function handleQueueSelect(
     })
     return
   }
-  const queueName = queueNames[Number(match[2])]
+  const queueName = queueNames.includes(match[2]) ? match[2] : undefined
+  if (!queueName) {
+    await interaction.reply({
+      content: 'That queue is no longer configured.',
+      flags: MessageFlags.Ephemeral,
+    })
+    return
+  }
   const id = interaction.values[0]
   await interaction.deferUpdate()
   try {
@@ -495,9 +504,10 @@ async function handleQueueSelect(
           config,
           interactionUser: interaction.user.id,
           queueNames,
-          queueName,
-          ids: entry.ids,
-        })[0],
+        queueName,
+        ids: entry.ids,
+        selectedId: id,
+      })[0],
         queueActionButtons({
           config,
           interactionUser: interaction.user.id,
@@ -596,6 +606,7 @@ async function handleQueueButton(
           queueNames: queues.listNames(),
           queueName,
           ids: entry.ids,
+          selectedId: id,
         })
         : [],
       allowedMentions: { parse: [] },
