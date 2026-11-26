@@ -8,7 +8,7 @@ import { LowBufferMonitor } from './jobs/low-buffer.ts'
 import { AnnouncementJob } from './jobs/announce.ts'
 import { BlueskyService } from './services/bluesky.ts'
 import { FeedService } from './services/feed.ts'
-import { GitHubService } from './services/github.ts'
+import { GitHubError, GitHubService } from './services/github.ts'
 import { PostService } from './services/posts.ts'
 import { QueueService } from './services/queues.ts'
 import { ScheduleService } from './services/schedule.ts'
@@ -34,6 +34,8 @@ async function fatal(error: unknown, source: string): Promise<never> {
 
   if (error instanceof ConfigError) {
     console.error(`Fatal ${source}: ${error.message}`)
+  } else if (error instanceof GitHubError) {
+    console.error(`Fatal ${source}: GitHub API returned HTTP ${error.status}. Check BLOG_PAT permissions and private repository settings.`)
   } else {
     console.error(`Fatal ${source} (${error instanceof Error ? error.name : 'unknown error'}).`)
   }
