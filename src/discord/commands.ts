@@ -52,6 +52,34 @@ export function buildCommands(config: Config) {
               .setMinLength(14)
               .setMaxLength(14),
           ),
+      )
+      .addSubcommand((command) =>
+        command
+          .setName('swap')
+          .setDescription('Swap two entries within one queue.')
+          .addStringOption((option) =>
+            option
+              .setName('name')
+              .setDescription('Queue to reorder.')
+              .setRequired(true)
+              .addChoices(...queues.map((name) => ({ name, value: name }))),
+          )
+          .addStringOption((option) =>
+            option
+              .setName('first')
+              .setDescription('ID to move earlier.')
+              .setRequired(true)
+              .setMinLength(14)
+              .setMaxLength(14),
+          )
+          .addStringOption((option) =>
+            option
+              .setName('second')
+              .setDescription('ID to move later.')
+              .setRequired(true)
+              .setMinLength(14)
+              .setMaxLength(14),
+          ),
       ),
     new SlashCommandBuilder()
       .setName('retract')

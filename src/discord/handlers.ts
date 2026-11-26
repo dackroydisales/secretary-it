@@ -111,6 +111,7 @@ function helpText(config: Config): string {
     '`/essay queue:<name> file:<.md>` accepts a Markdown file. It sets status to ready, removes pubDate, and rejects published status.',
     '`/queue show name:<name>` shows the first 10 queued IDs with authored title/body previews; select an ID to read the full post. `/status` shows pause state and regular/reserve counts.',
     '`/queue add name:<name> id:<id>` queues or moves an existing draft. Emergency queues accept only evergreen drafts with a matching queue hint.',
+    '`/queue swap name:<name> first:<id> second:<id>` swaps two entries inside one queue.',
     '`/retract id:<id> requeue:<true|false>` requests a private workflow retraction after confirmation.',
     'Use `/post evergreen:true` or `evergreen: true` in an essay attachment to mark a draft for an emergency shelf.',
     'Low-buffer warnings use configured thresholds for regular queues; reserve stock is reported separately and never suppresses the warning.',
@@ -367,6 +368,31 @@ async function handleCommand(
     return
   }
 
+  if (interaction.commandName === 'queue' && interaction.options.getSubcommand() === 'swap') {
+    const name = interaction.options.getString('name', true)
+    const first = interaction.options.getString('first', true)
+    const second = interaction.options.getString('second', true)
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+    try {
+      await queues.swap(name, first, second)
+      store.audit({
+        actor: interaction.user.id,
+        action: 'queue_swap',
+        detail: `${name}:${first}:${second}`,
+      })
+      const entry = (await queues.list()).find((candidate) => candidate.name === name)
+      await interaction.editReply(entry
+        ? `Swapped \`${first}\` and \`${second}\` in \`${name}\`.\n\n${queueSummary(entry.name, entry.ids)}`
+        : `Swapped \`${first}\` and \`${second}\` in \`${name}\`.`)
+    } catch (error) {
+      const message = error instanceof Error && error.name === 'QueueOperationError'
+        ? error.message
+        : 'Could not swap those entries. Check that both IDs are in that queue.'
+      await interaction.editReply(message)
+    }
+    return
+  }
+
   if (interaction.commandName === 'queue' && interaction.options.getSubcommand() === 'add') {
     const name = interaction.options.getString('name', true)
     const id = interaction.options.getString('id', true)
@@ -443,6 +469,7 @@ async function handleCommand(
       `Uptime: ${elapsedSinceBoot(store.get('started_at'))}`,
       `Publishing schedule: ${scheduleState.paused ? 'paused' : 'active'}`,
       `Repository token: ${tokenStatus(config.repositories.tokenExpiresAt)}`,
+      `Commit identity: ${config.site.authorName} (${config.site.authorEmail.includes('users.noreply.github.com') ? 'noreply address' : 'WARNING: not a noreply address'})`,
       `Bluesky: ${config.bluesky ? (store.get('bluesky_last_success') ?? 'configured; awaiting first announcement') : 'disabled'}`,
       ...queueLines,
     ].join('\n'))
@@ -856,7 +883,7 @@ async function handleRetractButton(
       repository: config.repositories.control,
       workflow: config.repositories.publishWorkflow,
       branch: config.repositories.controlBranch,
-      inputs: { action: 'retract', slug: id, requeue },
+      inputs: { action: 'retract', slug: id, requeue: String(requeue) },
     })
     store.audit({
       actor: interaction.user.id,

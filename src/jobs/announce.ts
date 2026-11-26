@@ -58,12 +58,10 @@ export function buildAnnouncement(item: FeedItem): Announcement {
   }
 }
 
-function postIdFromFeedItem(item: FeedItem): string {
+function postIdFromFeedItem(item: FeedItem): string | null {
   const path = new URL(item.url).pathname.split('/').filter(Boolean)
   const id = path.at(-1)
-  if (!id || !PostIdSchema.safeParse(id).success) {
-    throw new Error('Feed item URL does not contain a valid post ID.')
-  }
+  if (!id || !PostIdSchema.safeParse(id).success) return null
   return id
 }
 
@@ -95,7 +93,10 @@ export class AnnouncementJob {
     const items = await this.#feed.readItems()
     const now = new Date().toISOString()
     if (this.#store.get('feed_initialized') !== 'true') {
-      for (const item of items) this.#store.markSeenPost(postIdFromFeedItem(item), now)
+      for (const item of items) {
+        const id = postIdFromFeedItem(item)
+        if (id) this.#store.markSeenPost(id, now)
+      }
       this.#store.set('feed_initialized', 'true')
       return { baseline: true, announced: 0 }
     }
@@ -103,6 +104,8 @@ export class AnnouncementJob {
     let announced = 0
     for (const item of [...items].reverse()) {
       const id = postIdFromFeedItem(item)
+      // An item whose URL is not a post is skipped, not fatal.
+      if (!id) continue
       if (this.#store.hasSeenPost(id) || this.#store.getAnnouncement(id, 'bluesky')) {
         continue
       }

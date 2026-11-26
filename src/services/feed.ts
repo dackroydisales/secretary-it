@@ -9,7 +9,10 @@ export type FeedItem = {
   content_text?: string
 }
 
-const MAX_FEED_BYTES = 256 * 1024
+// The public feed grows with every published post, so the poller asks for a
+// bounded window rather than downloading the whole document.
+const FEED_ITEM_LIMIT = 50
+const MAX_FEED_BYTES = 1024 * 1024
 
 async function readBodyLimited(response: Response, maximum: number): Promise<string> {
   const length = Number(response.headers.get('content-length') ?? 0)
@@ -47,7 +50,9 @@ export class FeedService {
   }
 
   async readItems(): Promise<FeedItem[]> {
-    const response = await fetch(this.#config.site.feedUrl, {
+    const url = new URL(this.#config.site.feedUrl)
+    url.searchParams.set('limit', String(FEED_ITEM_LIMIT))
+    const response = await fetch(url, {
       headers: { Accept: 'application/feed+json, application/json' },
       signal: AbortSignal.timeout(15_000),
     })
@@ -64,31 +69,58 @@ export class FeedService {
       throw new Error('Feed response has no items array.')
     }
 
-    return (value as { items: unknown[] }).items.map((item): FeedItem => {
-      if (!item || typeof item !== 'object') throw new Error('Feed item is invalid.')
-      const candidate = item as Record<string, unknown>
-      if (
-        typeof candidate.id !== 'string'
-        || typeof candidate.url !== 'string'
-        || typeof candidate.date_published !== 'string'
-        || !Number.isFinite(Date.parse(candidate.date_published))
-      ) {
-        throw new Error('Feed item metadata is invalid.')
-      }
+    const source = (value as { items: unknown[] }).items
+    const items: FeedItem[] = []
+    let skipped = 0
 
-      const url = new URL(candidate.url)
-      if (url.protocol !== 'https:' || url.origin !== this.#config.site.publicUrl.origin) {
-        throw new Error('Feed item URL is outside the configured public site.')
+    for (const item of source) {
+      const parsed = this.#parseItem(item)
+      if (parsed) {
+        items.push(parsed)
+      } else {
+        // One malformed item must not stop every announcement.
+        skipped += 1
       }
+    }
+    if (skipped > 0) {
+      console.warn(`Skipped ${skipped} malformed feed item(s).`)
+    }
+    if (source.length > 0 && items.length === 0) {
+      throw new Error('Every item in the feed was malformed.')
+    }
 
-      return {
-        id: candidate.id,
-        url: url.toString(),
-        date_published: candidate.date_published,
-        ...(typeof candidate.title === 'string' ? { title: candidate.title } : {}),
-        ...(typeof candidate.summary === 'string' ? { summary: candidate.summary } : {}),
-        ...(typeof candidate.content_text === 'string' ? { content_text: candidate.content_text } : {}),
-      }
-    })
+    return items
+  }
+
+  #parseItem(item: unknown): FeedItem | null {
+    if (!item || typeof item !== 'object') return null
+    const candidate = item as Record<string, unknown>
+    if (
+      typeof candidate.id !== 'string'
+      || typeof candidate.url !== 'string'
+      || typeof candidate.date_published !== 'string'
+      || !Number.isFinite(Date.parse(candidate.date_published))
+    ) {
+      return null
+    }
+
+    let url: URL
+    try {
+      url = new URL(candidate.url)
+    } catch {
+      return null
+    }
+    if (url.protocol !== 'https:' || url.origin !== this.#config.site.publicUrl.origin) {
+      return null
+    }
+
+    return {
+      id: candidate.id,
+      url: url.toString(),
+      date_published: candidate.date_published,
+      ...(typeof candidate.title === 'string' ? { title: candidate.title } : {}),
+      ...(typeof candidate.summary === 'string' ? { summary: candidate.summary } : {}),
+      ...(typeof candidate.content_text === 'string' ? { content_text: candidate.content_text } : {}),
+    }
   }
 }

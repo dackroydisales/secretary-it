@@ -31,13 +31,17 @@ const env = {
   LOW_BUFFER_THRESHOLDS: 'first:8,second:1',
 }
 
+// A synthetic schedule. This repository is published, so the fixture must not
+// carry the deployment's real timezone, epoch, lateness window, cron minutes
+// or slot times: together they are enough to fingerprint which blog a bot
+// belongs to. The test only needs a schedule that is valid, not yours.
 const remoteSchedule = {
-  timezone: 'America/New_York',
-  epoch: '2026-12-01',
-  lateness_min: 55,
-  cron_minutes: [7, 22, 37, 45],
+  timezone: 'Europe/Lisbon',
+  epoch: '2027-01-04',
+  lateness_min: 45,
+  cron_minutes: [3, 18, 33, 48],
   paused: true,
-  slots: { first: ['06:00', '18:00'], second: ['12:00'] },
+  slots: { first: ['09:15', '20:45'], second: ['13:05'] },
   title_required_queues: ['second'],
   title_forbidden_queues: ['first'],
 }
@@ -62,8 +66,8 @@ test('schedule cache validates title policy and uses the six-hour cache', async 
     },
   }, store)
 
-  const first = await service.get({ now: new Date('2026-11-26T12:00:00Z') })
-  const cached = await service.get({ now: new Date('2026-11-26T13:00:00Z') })
+  const first = await service.get({ now: new Date('2027-01-05T12:00:00Z') })
+  const cached = await service.get({ now: new Date('2027-01-05T13:00:00Z') })
   assert.equal(first.paused, true)
   assert.deepEqual(first.title_required_queues, ['second'])
   assert.deepEqual(cached.slots, first.slots)

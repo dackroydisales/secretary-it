@@ -20,6 +20,8 @@ Create one fine-grained PAT under the account that can access the private reposi
 
 Set it as `BLOG_PAT` and its displayed expiry date as `BLOG_PAT_EXPIRES`; `/status` reports that date. `BLOG_AUTHOR_NAME` and `BLOG_AUTHOR_EMAIL` configure commit identity; the push actor remains the account that owns the token.
 
+`BLOG_AUTHOR_EMAIL` must be a GitHub noreply address (`<id>+<login>@users.noreply.github.com`). A real inbox address in commit metadata links the commits to a person, which is the opposite of what the private control repository is for. `/status` reports the configured identity and warns when the address is not a noreply one.
+
 Repository names, branches, workflow filename, public feed/site URLs, and repository-relative paths are supplied through environment variables. Use the exact private values from the control repository's runbook. Startup verifies that configured queues, title policies, schedule, and quarantine file agree; it exits without connecting if they do not.
 
 ## Host

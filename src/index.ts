@@ -50,6 +50,15 @@ async function fatal(error: unknown, source: string): Promise<never> {
 }
 
 async function start(): Promise<void> {
+  // Register the fatal handlers before anything that can fail. A rejection
+  // during startup must take the same path as one during steady state.
+  process.on('unhandledRejection', (reason) => {
+    void fatal(reason, 'promise rejection')
+  })
+  process.on('uncaughtException', (error) => {
+    void fatal(error, 'exception')
+  })
+
   const config = loadConfig()
   store = await StateStore.open(config.paths.databasePath)
 
@@ -164,12 +173,6 @@ async function start(): Promise<void> {
     feedTimer.unref()
   }
 
-  process.on('unhandledRejection', (reason) => {
-    void fatal(reason, 'promise rejection')
-  })
-  process.on('uncaughtException', (error) => {
-    void fatal(error, 'exception')
-  })
   process.on('SIGTERM', () => {
     client?.destroy()
     store?.close()

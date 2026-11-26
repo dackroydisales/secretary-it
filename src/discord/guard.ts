@@ -1,4 +1,5 @@
-import type { Interaction } from 'discord.js'
+import { MessageFlags } from 'discord.js'
+import type { Interaction, InteractionReplyOptions } from 'discord.js'
 
 export async function guardInteraction(
   interaction: Interaction,
@@ -12,9 +13,9 @@ export async function guardInteraction(
 
     if (!interaction.isRepliable()) return
     try {
-      const response = {
+      const response: InteractionReplyOptions = {
         content: 'The request could not be completed. Your content was not intentionally discarded; check the private state before retrying.',
-        flags: 64,
+        flags: MessageFlags.Ephemeral,
       }
       if (interaction.deferred || interaction.replied) {
         await interaction.followUp(response)

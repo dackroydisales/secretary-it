@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises'
+
 export type GitHubRepository = {
   owner: string
   name: string
@@ -40,6 +42,7 @@ export class GitHubService {
     url: URL | string,
     options: RequestInit = {},
     allowNotFound = false,
+    attempt = 0,
   ): Promise<T | null> {
     const response = await fetch(url, {
       ...options,
@@ -52,6 +55,16 @@ export class GitHubService {
         ...options.headers,
       },
     })
+
+    // A short rate limit is retried once, after the interval the API asked
+    // for, so a burst of queue writes does not fail a command outright.
+    if (attempt === 0 && (response.status === 429 || response.status === 403)) {
+      const retryAfter = Number(response.headers.get('retry-after'))
+      if (Number.isFinite(retryAfter) && retryAfter > 0 && retryAfter <= 5) {
+        await delay(retryAfter * 1000)
+        return this.#request<T>(url, options, allowNotFound, attempt + 1)
+      }
+    }
 
     if (allowNotFound && response.status === 404) return null
     if (!response.ok) {
