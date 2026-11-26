@@ -41,6 +41,7 @@ function channelAllowed(config: Config, interaction: { channelId: string | null 
 
 const QUEUE_PREVIEW_COUNT = 10
 const QUEUE_PREVIEW_CHARS = 60
+const DISCORD_POST_CHUNK_GRAPHEMES = 1800
 
 function bodyPreview(body: string, limit = QUEUE_PREVIEW_CHARS): string {
   const compact = body.trim().replace(/\s+/g, ' ')
@@ -64,9 +65,19 @@ function queueSummary(
     return `${index + 1}. \`${id}\`${title}${body}`
   })
   if (ids.length > shown.length) {
-    lines.push(`Select an ID for its preview; ${ids.length - shown.length} more item(s) not shown above.`)
+    lines.push(`Select an ID to read the full post; ${ids.length - shown.length} more item(s) not shown above.`)
   }
   return [`**${name}** — ${ids.length} item(s)`, ...lines].join('\n')
+}
+
+function postMessageChunks(value: string): string[] {
+  const graphemes = [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(value)]
+    .map((part) => part.segment)
+  const chunks: string[] = []
+  for (let index = 0; index < graphemes.length; index += DISCORD_POST_CHUNK_GRAPHEMES) {
+    chunks.push(graphemes.slice(index, index + DISCORD_POST_CHUNK_GRAPHEMES).join(''))
+  }
+  return chunks.length > 0 ? chunks : ['(empty post)']
 }
 
 async function queuePreviewList(
@@ -98,7 +109,7 @@ function helpText(config: Config): string {
     '**Commands**',
     '`/post queue:<name>` opens a compose form. Review the Markdown preview, then choose Save privately.',
     '`/essay queue:<name> file:<.md>` accepts a Markdown file. It sets status to ready, removes pubDate, and rejects published status.',
-    '`/queue show name:<name>` shows the first 10 queued IDs with authored title/body previews and controls. `/status` shows pause state and regular/reserve counts.',
+    '`/queue show name:<name>` shows the first 10 queued IDs with authored title/body previews; select an ID to read the full post. `/status` shows pause state and regular/reserve counts.',
     '`/queue add name:<name> id:<id>` queues or moves an existing draft. Emergency queues accept only evergreen drafts with a matching queue hint.',
     '`/retract id:<id> requeue:<true|false>` requests a private workflow retraction after confirmation.',
     'Use `/post evergreen:true` or `evergreen: true` in an essay attachment to mark a draft for an emergency shelf.',
@@ -520,6 +531,21 @@ async function handleQueueSelect(
       flags: MessageFlags.SuppressEmbeds,
       allowedMentions: { parse: [] },
     })
+    if (selectedPreview?.status === 'ready' || selectedPreview?.status === 'published') {
+      const fullPost = [
+        ...(selectedPreview.title ? [`# ${selectedPreview.title}`] : []),
+        selectedPreview.body.trim() || '(empty body)',
+      ].join('\n\n')
+      const chunks = postMessageChunks(fullPost)
+      for (const [index, chunk] of chunks.entries()) {
+        const part = chunks.length > 1 ? ` (${index + 1}/${chunks.length})` : ''
+        await interaction.followUp({
+          content: `**Full post${part}**\n${chunk}`,
+          flags: MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds,
+          allowedMentions: { parse: [] },
+        })
+      }
+    }
   } catch {
     await interaction.editReply({
       content: 'Could not read that queue. Please try again.',

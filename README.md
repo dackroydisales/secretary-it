@@ -22,7 +22,7 @@ npm start
 
 `npm run register` is a separate, explicit command for updating guild slash commands; it is never run during bot startup.
 
-The current command surface is `/help`, `/status`, `/queue show`, `/queue add`, `/post`, `/essay`, and `/retract`. `/help` posts its static guide publicly in the channel where it is invoked. Queue views show authored-title/body previews for the first 10 IDs, suppress link embeds, and offer only GitHub edit/remove controls. Authoring commands show a private canonical Markdown preview and require a separate confirmation before saving.
+The current command surface is `/help`, `/status`, `/queue show`, `/queue add`, `/post`, `/essay`, and `/retract`. `/help` posts its static guide publicly in the channel where it is invoked. Queue views show authored-title/body previews for the first 10 IDs, suppress link embeds, and send the full selected post in ephemeral Discord messages (split into parts when needed). Queue actions offer GitHub edit/remove controls. Authoring commands show a private canonical Markdown preview and require a separate confirmation before saving.
 
 `/post` offers a title only for configured title-required queues, optional author-written tags, and evergreen eligibility. `/essay` accepts an author-written description and tags in its Markdown frontmatter. Tags are stored as authored; the bot does not infer them from body text. A ready evergreen draft can be added to its configured reserve shelf with `/queue add`.
 

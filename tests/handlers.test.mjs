@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { MessageFlags } from 'discord.js'
 import { loadConfig } from '../src/config.ts'
 import { handleInteraction } from '../src/discord/handlers.ts'
@@ -65,4 +66,41 @@ test('/queue show suppresses embeds and previews the first 10 entries', async ()
   assert.match(replies[1].options.content, /Title p-000000000009/)
   assert.doesNotMatch(replies[1].options.content, /Title p-00000000000a/)
   assert.doesNotMatch(JSON.stringify(replies[1].options.components), /Up|Down/)
+})
+
+test('selecting a queue item sends the complete post in ephemeral Discord messages', async () => {
+  const id = 'p-123456789abc'
+  const body = 'The full authored post. '.repeat(120)
+  const queueNames = ['first', 'second']
+  const version = createHash('sha256').update(queueNames.join('\0')).digest('hex').slice(0, 8)
+  const replies = []
+  const queues = {
+    list: async () => [{ name: 'first', ids: [id], emergency: false }],
+    listNames: () => queueNames,
+    preview: async () => ({ id, status: 'ready', title: 'Authored headline', body }),
+  }
+  const interaction = {
+    customId: `qsel:32345678901234567:first:${version}`,
+    values: [id],
+    channelId: config.discord.secretaryChannelId,
+    user: { id: '32345678901234567' },
+    isChatInputCommand: () => false,
+    isModalSubmit: () => false,
+    isButton: () => false,
+    isStringSelectMenu: () => true,
+    deferUpdate: async () => {},
+    editReply: async (options) => replies.push(options),
+    followUp: async (options) => replies.push(options),
+  }
+
+  await handleInteraction(interaction, { config, queues })
+
+  assert.equal(replies.length, 3)
+  assert.match(replies[0].content, /Selected: `p-123456789abc`/)
+  const fullParts = replies.slice(1).map((reply) => {
+    assert.equal(reply.flags, MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds)
+    assert.ok(reply.content.length < 2000)
+    return reply.content.replace(/^\*\*Full post(?: \(\d+\/\d+\))?\*\*\n/, '')
+  })
+  assert.equal(fullParts.join(''), `# Authored headline\n\n${body.trim()}`)
 })
