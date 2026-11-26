@@ -19,6 +19,7 @@ import { isAuthorized } from '../config.ts'
 import type { StateStore } from '../db/store.ts'
 import { createPostId, PostIdSchema } from '../post-id.ts'
 import type { QueueService } from '../services/queues.ts'
+import type { QueuePreview } from '../services/queues.ts'
 import type { PostService } from '../services/posts.ts'
 import type { ScheduleService } from '../services/schedule.ts'
 import type { GitHubService } from '../services/github.ts'
@@ -38,15 +39,47 @@ function channelAllowed(config: Config, interaction: { channelId: string | null 
     || interaction.channelId === config.discord.contentChannelId
 }
 
+function bodyPreview(body: string, limit = 120): string {
+  const compact = body.trim().replace(/\s+/g, ' ')
+  if (!compact) return '(empty body)'
+  return compact.length > limit ? `${compact.slice(0, limit)}…` : compact
+}
+
 function queueSummary(
   name: string,
   ids: string[],
-  limit = 18,
+  previews: Array<{ id: string; status: string; title?: string; body: string }> = [],
 ): string {
-  const head = ids.slice(0, limit)
-  const lines = head.map((id, index) => `${index + 1}. \`${id}\``)
-  if (ids.length > limit) lines.push(`…and ${ids.length - limit} more.`)
+  const previewById = new Map(previews.map((preview) => [preview.id, preview]))
+  const shown = ids.slice(0, 6)
+  const lines = shown.map((id, index) => {
+    const preview = previewById.get(id)
+    const title = preview?.title ? ` — ${preview.title}` : ''
+    const body = preview?.status === 'ready' || preview?.status === 'published'
+      ? `\n   Preview: ${bodyPreview(preview.body)}`
+      : `\n   Source unavailable (${preview?.status ?? 'not loaded'}).`
+    return `${index + 1}. \`${id}\`${title}${body}`
+  })
+  if (ids.length > shown.length) {
+    lines.push(`Select an ID for its preview; ${ids.length - shown.length} more item(s) not shown above.`)
+  }
   return [`**${name}** — ${ids.length} item(s)`, ...lines].join('\n')
+}
+
+async function queuePreviewList(
+  queues: QueueService,
+  ids: string[],
+  selectedId?: string,
+): Promise<QueuePreview[]> {
+  const previewIds = ids.slice(0, 6)
+  if (selectedId && !previewIds.includes(selectedId)) previewIds.push(selectedId)
+  return Promise.all(previewIds.map(async (id) => {
+    try {
+      return await queues.preview(id)
+    } catch {
+      return { id, status: 'invalid', body: '' }
+    }
+  }))
 }
 
 function queueConfigVersion(names: string[]): string {
@@ -365,8 +398,9 @@ async function handleCommand(
         await interaction.editReply('That queue is not configured.')
         return
       }
+      const previews = await queuePreviewList(queues, entry.ids)
       await interaction.editReply({
-        content: queueSummary(entry.name, entry.ids),
+        content: queueSummary(entry.name, entry.ids, previews),
         components: queueComponents({
           config,
           interactionUser: interaction.user.id,
@@ -374,6 +408,7 @@ async function handleCommand(
           queueName: entry.name,
           ids: entry.ids,
         }),
+        allowedMentions: { parse: [] },
       })
       return
     }
@@ -446,8 +481,15 @@ async function handleQueueSelect(
       })
       return
     }
+    const previews = await queuePreviewList(queues, entry.ids, id)
+    const selectedPreview = previews.find((preview) => preview.id === id)
+    const selectedDetail = entry.ids.indexOf(id) >= 6
+      ? selectedPreview?.status === 'ready' || selectedPreview?.status === 'published'
+        ? `\n\nSelected preview${selectedPreview.title ? ` — ${selectedPreview.title}` : ''}: ${bodyPreview(selectedPreview.body)}`
+        : '\n\nSelected source is unavailable.'
+      : ''
     await interaction.editReply({
-      content: `${queueSummary(entry.name, entry.ids)}\n\nSelected: \`${id}\``,
+      content: `${queueSummary(entry.name, entry.ids, previews)}\n\nSelected: \`${id}\`${selectedDetail}`,
       components: [
         queueComponents({
           config,
@@ -464,6 +506,7 @@ async function handleQueueSelect(
           id,
         }),
       ],
+      allowedMentions: { parse: [] },
     })
   } catch {
     await interaction.editReply({
@@ -543,7 +586,9 @@ async function handleQueueButton(
     })
     const entry = (await queues.list()).find((candidate) => candidate.name === queueName)
     await interaction.editReply({
-      content: entry ? queueSummary(entry.name, entry.ids) : 'Queue updated.',
+      content: entry
+        ? queueSummary(entry.name, entry.ids, await queuePreviewList(queues, entry.ids))
+        : 'Queue updated.',
       components: entry
         ? queueComponents({
           config,
@@ -553,6 +598,7 @@ async function handleQueueButton(
           ids: entry.ids,
         })
         : [],
+      allowedMentions: { parse: [] },
     })
   } catch (error) {
     const message = error instanceof Error && error.name === 'QueueOperationError'

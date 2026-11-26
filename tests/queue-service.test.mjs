@@ -96,6 +96,9 @@ test('re-queueing a returned draft promotes it safely onto its reserve shelf', a
   assert.deepEqual(queues.get('queue/second.yml'), [])
   assert.match(draft.value, /status: ready/)
   assert.match(draft.value, /evergreen: true/)
+  const preview = await service.preview(id)
+  assert.equal(preview.title, 'Author title')
+  assert.equal(preview.body.trim(), 'Authored body.')
 })
 
 test('moving a ready evergreen draft transfers it rather than duplicating queue membership', async () => {

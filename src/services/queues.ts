@@ -12,6 +12,13 @@ export type QueueEntry = {
   ids: string[]
 }
 
+export type QueuePreview = {
+  id: string
+  status: 'ready' | 'draft' | 'published' | 'invalid' | 'missing'
+  title?: string
+  body: string
+}
+
 export class QueueService {
   readonly #config: Config
   readonly #github: GitHubService
@@ -34,6 +41,26 @@ export class QueueService {
       emergency: name.endsWith(this.#config.queues.emergencySuffix),
       ids: await this.#read(name),
     })))
+  }
+
+  async preview(id: string): Promise<QueuePreview> {
+    const postId = this.#validateId(id)
+    const draftPath = `${this.#config.paths.draftsDir.replace(/\/+$/, '')}/${postId}.md`
+    const draft = await this.#github.readFile(
+      this.#config.repositories.drafts,
+      draftPath,
+      this.#config.repositories.draftsBranch,
+    )
+    if (draft) return this.#parsePreview(postId, draft.content)
+
+    const publishedPath = `${this.#config.paths.publishedDir.replace(/\/+$/, '')}/${postId}.md`
+    const published = await this.#github.readFile(
+      this.#config.repositories.control,
+      publishedPath,
+      this.#config.repositories.controlBranch,
+    )
+    if (published) return this.#parsePreview(postId, published.content)
+    return { id: postId, status: 'missing', body: '' }
   }
 
   async add(name: string, id: string): Promise<void> {
@@ -234,6 +261,32 @@ export class QueueService {
       throw new Error(`Queue configuration is invalid: ${file.path}.`)
     }
     return value as string[]
+  }
+
+  #parsePreview(id: string, markdown: string): QueuePreview {
+    const frontmatter = /^---\s*\n([\s\S]*?)\n---(?:\s*\n|$)/.exec(markdown)
+    if (!frontmatter) return { id, status: 'invalid', body: '' }
+
+    let value: unknown
+    try {
+      value = parse(frontmatter[1])
+    } catch {
+      return { id, status: 'invalid', body: '' }
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return { id, status: 'invalid', body: '' }
+    }
+
+    const data = value as Record<string, unknown>
+    const status = ['ready', 'draft', 'published'].includes(String(data.status))
+      ? data.status as QueuePreview['status']
+      : 'invalid'
+    return {
+      id,
+      status,
+      ...(typeof data.title === 'string' ? { title: data.title } : {}),
+      body: markdown.slice(frontmatter[0].length),
+    }
   }
 
   #validateId(id: string): string {
