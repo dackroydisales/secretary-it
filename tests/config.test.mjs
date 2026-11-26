@@ -11,8 +11,7 @@ const validEnvironment = () => ({
   BLOG_CHANNEL_ID: '52345678901234567',
   BLOG_REPO: 'owner/control',
   DRAFTS_REPO: 'owner/drafts',
-  BLOG_CONTENT_PAT: 'test-content-token',
-  BLOG_ACTIONS_PAT: 'test-actions-token',
+  BLOG_PAT: 'test-bot-token',
   PUBLISH_WORKFLOW: 'publish.yml',
   BLOG_FEED_URL: 'https://example.invalid/feed.json',
   BLOG_PUBLIC_URL: 'https://example.invalid/',
@@ -51,10 +50,10 @@ test('fails closed on a missing credential and never includes its value in error
   })
 })
 
-test('fails closed when either scoped GitHub token is missing', () => {
+test('fails closed when the bot repository token is missing', () => {
   const env = validEnvironment()
-  delete env.BLOG_ACTIONS_PAT
-  assert.throws(() => loadConfig(env), /BLOG_ACTIONS_PAT/)
+  delete env.BLOG_PAT
+  assert.throws(() => loadConfig(env), /BLOG_PAT/)
 })
 
 test('requires every base queue to have exactly one configured title policy', () => {

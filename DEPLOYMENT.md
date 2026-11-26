@@ -12,13 +12,13 @@ Do not commit credentials. Configure them in the host's environment-variable pan
 
 ## Repository access
 
-Create two fine-grained PATs under the account that can access the private repositories. Fine-grained-token permissions apply across all repositories selected for a token, so keep the content and Actions scopes separate:
+Create one fine-grained PAT under the account that can access the private repositories. Select only the private control and drafts repositories:
 
-- `BLOG_CONTENT_PAT`: select only the private control and drafts repositories; grant Contents read/write. This token reads drafts and updates queue/source files.
-- `BLOG_ACTIONS_PAT`: select only the private control repository; grant Actions read/write. This token only dispatches confirmed private workflows.
-- Do not grant either token access to the public static-output repository.
+- Grant Contents read/write for draft reads/writes and queue updates.
+- Grant Actions read/write for confirmed workflow dispatches. Fine-grained PAT permissions may apply to both selected repositories; if so, that gives the token Actions access on both private repositories.
+- Do not grant access to the public static-output repository.
 
-Set them as `BLOG_CONTENT_PAT` and `BLOG_ACTIONS_PAT`, with expiry dates in `BLOG_CONTENT_PAT_EXPIRES` and `BLOG_ACTIONS_PAT_EXPIRES`. `/status` reports both expiries. `BLOG_AUTHOR_NAME` and `BLOG_AUTHOR_EMAIL` configure commit identity; the push actor remains the account that owns each token.
+Set it as `BLOG_PAT` and its displayed expiry date as `BLOG_PAT_EXPIRES`; `/status` reports that date. `BLOG_AUTHOR_NAME` and `BLOG_AUTHOR_EMAIL` configure commit identity; the push actor remains the account that owns the token.
 
 Repository names, branches, workflow filename, public feed/site URLs, and repository-relative paths are supplied through environment variables. Use the exact private values from the control repository's runbook. Startup verifies that configured queues, title policies, schedule, and quarantine file agree; it exits without connecting if they do not.
 

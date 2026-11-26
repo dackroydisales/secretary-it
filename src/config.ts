@@ -17,11 +17,9 @@ export type Config = {
     controlBranch: string
     drafts: Repository
     draftsBranch: string
-    contentToken: string
-    actionsToken: string
+    token: string
     publishWorkflow: string
-    contentTokenExpiresAt?: Date
-    actionsTokenExpiresAt?: Date
+    tokenExpiresAt?: Date
   }
   site: {
     feedUrl: URL
@@ -164,8 +162,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     }
     return date
   }
-  const contentTokenExpiresAt = parseExpiry('BLOG_CONTENT_PAT_EXPIRES')
-  const actionsTokenExpiresAt = parseExpiry('BLOG_ACTIONS_PAT_EXPIRES')
+  const tokenExpiresAt = parseExpiry('BLOG_PAT_EXPIRES')
 
   const emergencySuffix = required(env, 'QUEUE_EMERGENCY_SUFFIX')
   if (!/^[a-z0-9_-]{1,24}$/.test(emergencySuffix)) {
@@ -211,11 +208,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       controlBranch: env.BLOG_BRANCH?.trim() || 'main',
       drafts: repository(env, 'DRAFTS_REPO'),
       draftsBranch: env.DRAFTS_BRANCH?.trim() || 'main',
-      contentToken: required(env, 'BLOG_CONTENT_PAT'),
-      actionsToken: required(env, 'BLOG_ACTIONS_PAT'),
+      token: required(env, 'BLOG_PAT'),
       publishWorkflow,
-      ...(contentTokenExpiresAt ? { contentTokenExpiresAt } : {}),
-      ...(actionsTokenExpiresAt ? { actionsTokenExpiresAt } : {}),
+      ...(tokenExpiresAt ? { tokenExpiresAt } : {}),
     },
     site: {
       feedUrl: httpsUrl(env, 'BLOG_FEED_URL'),

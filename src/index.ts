@@ -57,8 +57,7 @@ async function start(): Promise<void> {
     name: config.site.authorName,
     email: config.site.authorEmail,
   }
-  const github = new GitHubService(config.repositories.contentToken, committer)
-  const actionsGithub = new GitHubService(config.repositories.actionsToken, committer)
+  const github = new GitHubService(config.repositories.token, committer)
   const queues = new QueueService(config, github)
   const schedule = new ScheduleService(config, github, store)
   const posts = new PostService(config, github, queues, store)
@@ -96,7 +95,7 @@ async function start(): Promise<void> {
         queues,
         posts,
         schedule,
-        github: actionsGithub,
+        github,
         store: store!,
       }),
     )

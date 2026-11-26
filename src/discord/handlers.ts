@@ -394,8 +394,7 @@ async function handleCommand(
       `Service: online`,
       `Uptime: ${elapsedSinceBoot(store.get('started_at'))}`,
       `Publishing schedule: ${scheduleState.paused ? 'paused' : 'active'}`,
-      `Contents token: ${tokenStatus(config.repositories.contentTokenExpiresAt)}`,
-      `Workflow token: ${tokenStatus(config.repositories.actionsTokenExpiresAt)}`,
+      `Repository token: ${tokenStatus(config.repositories.tokenExpiresAt)}`,
       `Bluesky: ${config.bluesky ? (store.get('bluesky_last_success') ?? 'configured; awaiting first announcement') : 'disabled'}`,
       ...queueLines,
     ].join('\n'))
