@@ -31,12 +31,14 @@ const config = loadConfig({
   LOW_BUFFER_THRESHOLDS: 'first:8,second:1',
 })
 
-test('help command supports a private reply or an explicit persistent guide post', () => {
+test('help posts the guide publicly and queue add is grouped under queue', () => {
   const commands = buildCommands(config).map((command) => command.toJSON())
   const help = commands.find((command) => command.name === 'help')
-  const postOption = help.options.find((option) => option.name === 'post')
+  const queue = commands.find((command) => command.name === 'queue')
 
-  assert.equal(postOption.type, 5)
-  assert.equal(postOption.required, false)
+  assert.deepEqual(help.options, [])
+  assert.deepEqual(queue.options.map((option) => option.name), ['show', 'add'])
+  assert.deepEqual(queue.options[1].options.map((option) => option.name), ['name', 'id'])
   assert.ok(commands.some((command) => command.name === 'retract'))
+  assert.equal(commands.some((command) => command.name === 'queue-add'), false)
 })

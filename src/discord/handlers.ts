@@ -62,8 +62,8 @@ function helpText(config: Config): string {
     '**Commands**',
     '`/post queue:<name>` opens a compose form. Review the Markdown preview, then choose Save privately.',
     '`/essay queue:<name> file:<.md>` accepts a Markdown file. It sets status to ready, removes pubDate, and rejects published status.',
-    '`/queue name:<name>` shows IDs and queue controls. `/status` shows pause state and regular/reserve counts.',
-    '`/queue-add name:<name> id:<id>` adds a ready draft. Emergency queues accept only evergreen drafts with a matching queue hint.',
+    '`/queue show name:<name>` shows IDs and queue controls. `/status` shows pause state and regular/reserve counts.',
+    '`/queue add name:<name> id:<id>` queues or moves an existing draft. Emergency queues accept only evergreen drafts with a matching queue hint.',
     '`/retract id:<id> requeue:<true|false>` requests a private workflow retraction after confirmation.',
     'Use `/post evergreen:true` or `evergreen: true` in an essay attachment to mark a draft for an emergency shelf.',
     'Low-buffer warnings use configured thresholds for regular queues; reserve stock is reported separately and never suppresses the warning.',
@@ -287,23 +287,17 @@ async function handleCommand(
   }
 
   if (interaction.commandName === 'help') {
-    const text = helpText(config)
-    if (interaction.options.getBoolean('post') !== true) {
-      await interaction.reply({
-        content: text,
-        flags: MessageFlags.Ephemeral,
-      })
-      return
-    }
-
     await interaction.deferReply({ flags: MessageFlags.Ephemeral })
     const channel = interaction.channel
     if (!channel?.isTextBased() || !('send' in channel)) {
-      await interaction.editReply('This channel cannot display the usage guide.')
+      await interaction.editReply('This server channel cannot display the usage guide.')
       return
     }
-    await channel.send({ content: text, allowedMentions: { parse: [] } })
-    await interaction.editReply('Posted the usage guide in this channel.')
+    await channel.send({
+      content: helpText(config),
+      allowedMentions: { parse: [] },
+    })
+    await interaction.editReply('Posted the usage guide publicly in this channel.')
     return
   }
 
@@ -332,7 +326,7 @@ async function handleCommand(
     return
   }
 
-  if (interaction.commandName === 'queue-add') {
+  if (interaction.commandName === 'queue' && interaction.options.getSubcommand() === 'add') {
     const name = interaction.options.getString('name', true)
     const id = interaction.options.getString('id', true)
     await interaction.deferReply({ flags: MessageFlags.Ephemeral })
@@ -360,6 +354,10 @@ async function handleCommand(
   await interaction.deferReply({ flags: MessageFlags.Ephemeral })
   try {
     if (interaction.commandName === 'queue') {
+      if (interaction.options.getSubcommand() !== 'show') {
+        await interaction.editReply('Use `/queue show` to view a queue.')
+        return
+      }
       const name = interaction.options.getString('name', true)
       const entries = await queues.list()
       const entry = entries.find((candidate) => candidate.name === name)

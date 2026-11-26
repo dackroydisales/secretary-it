@@ -17,40 +17,41 @@ export function buildCommands(config: Config) {
       .setDescription('Show service and queue health.'),
     new SlashCommandBuilder()
       .setName('help')
-      .setDescription('Show or post command and Markdown-formatting help.')
-      .addBooleanOption((option) =>
-        option
-          .setName('post')
-          .setDescription('Post the guide in this configured channel instead of showing it privately.')
-          .setRequired(false),
-      ),
+      .setDescription('Post the command and Markdown-formatting guide in this channel.'),
     new SlashCommandBuilder()
       .setName('queue')
-      .setDescription('Show an ordered queue.')
-      .addStringOption((option) =>
-        option
-          .setName('name')
-          .setDescription('Queue to inspect.')
-          .setRequired(true)
-          .addChoices(...queues.map((name) => ({ name, value: name }))),
-      ),
-    new SlashCommandBuilder()
-      .setName('queue-add')
-      .setDescription('Add a ready draft to a queue.')
-      .addStringOption((option) =>
-        option
-          .setName('name')
-          .setDescription('Queue to add to.')
-          .setRequired(true)
-          .addChoices(...queues.map((name) => ({ name, value: name }))),
+      .setDescription('View queues or add an existing draft.')
+      .addSubcommand((command) =>
+        command
+          .setName('show')
+          .setDescription('Show IDs and controls for a queue.')
+          .addStringOption((option) =>
+            option
+              .setName('name')
+              .setDescription('Queue to inspect.')
+              .setRequired(true)
+              .addChoices(...queues.map((name) => ({ name, value: name }))),
+          ),
       )
-      .addStringOption((option) =>
-        option
-          .setName('id')
-          .setDescription('Opaque draft ID.')
-          .setRequired(true)
-          .setMinLength(14)
-          .setMaxLength(14),
+      .addSubcommand((command) =>
+        command
+          .setName('add')
+          .setDescription('Queue or move an existing draft.')
+          .addStringOption((option) =>
+            option
+              .setName('name')
+              .setDescription('Destination queue.')
+              .setRequired(true)
+              .addChoices(...queues.map((name) => ({ name, value: name }))),
+          )
+          .addStringOption((option) =>
+            option
+              .setName('id')
+              .setDescription('Existing opaque draft ID.')
+              .setRequired(true)
+              .setMinLength(14)
+              .setMaxLength(14),
+          ),
       ),
     new SlashCommandBuilder()
       .setName('retract')
