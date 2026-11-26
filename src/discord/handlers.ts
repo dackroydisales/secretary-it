@@ -385,8 +385,7 @@ async function handleCommand(
     const queueLines = entries.map((entry) => entry.emergency
       ? `${entry.name}: ${entry.ids.length} reserve`
       : `${entry.name}: ${entry.ids.length} regular (low warning at ${config.queues.lowBufferThresholds[entry.name]})`)
-    const expiresAt = config.repositories.tokenExpiresAt
-    const tokenStatus = expiresAt
+    const tokenStatus = (expiresAt: Date | undefined) => expiresAt
       ? (expiresAt.getTime() <= Date.now()
         ? `expired ${expiresAt.toISOString().slice(0, 10)}`
         : `expires ${expiresAt.toISOString().slice(0, 10)}`)
@@ -395,7 +394,8 @@ async function handleCommand(
       `Service: online`,
       `Uptime: ${elapsedSinceBoot(store.get('started_at'))}`,
       `Publishing schedule: ${scheduleState.paused ? 'paused' : 'active'}`,
-      `Repository token: ${tokenStatus}`,
+      `Contents token: ${tokenStatus(config.repositories.contentTokenExpiresAt)}`,
+      `Workflow token: ${tokenStatus(config.repositories.actionsTokenExpiresAt)}`,
       `Bluesky: ${config.bluesky ? (store.get('bluesky_last_success') ?? 'configured; awaiting first announcement') : 'disabled'}`,
       ...queueLines,
     ].join('\n'))

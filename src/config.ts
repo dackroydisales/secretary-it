@@ -17,9 +17,11 @@ export type Config = {
     controlBranch: string
     drafts: Repository
     draftsBranch: string
-    token: string
+    contentToken: string
+    actionsToken: string
     publishWorkflow: string
-    tokenExpiresAt?: Date
+    contentTokenExpiresAt?: Date
+    actionsTokenExpiresAt?: Date
   }
   site: {
     feedUrl: URL
@@ -153,14 +155,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new ConfigError('ALLOWED_USER_IDS must be a comma-separated list of Discord snowflake IDs.')
   }
 
-  let tokenExpiresAt: Date | undefined
-  const expiry = env.BLOG_PAT_EXPIRES?.trim()
-  if (expiry) {
-    tokenExpiresAt = new Date(expiry)
-    if (!Number.isFinite(tokenExpiresAt.getTime())) {
-      throw new ConfigError('BLOG_PAT_EXPIRES must be a valid date.')
+  const parseExpiry = (key: string): Date | undefined => {
+    const value = env[key]?.trim()
+    if (!value) return undefined
+    const date = new Date(value)
+    if (!Number.isFinite(date.getTime())) {
+      throw new ConfigError(`${key} must be a valid date.`)
     }
+    return date
   }
+  const contentTokenExpiresAt = parseExpiry('BLOG_CONTENT_PAT_EXPIRES')
+  const actionsTokenExpiresAt = parseExpiry('BLOG_ACTIONS_PAT_EXPIRES')
 
   const emergencySuffix = required(env, 'QUEUE_EMERGENCY_SUFFIX')
   if (!/^[a-z0-9_-]{1,24}$/.test(emergencySuffix)) {
@@ -206,9 +211,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       controlBranch: env.BLOG_BRANCH?.trim() || 'main',
       drafts: repository(env, 'DRAFTS_REPO'),
       draftsBranch: env.DRAFTS_BRANCH?.trim() || 'main',
-      token: required(env, 'BLOG_PAT'),
+      contentToken: required(env, 'BLOG_CONTENT_PAT'),
+      actionsToken: required(env, 'BLOG_ACTIONS_PAT'),
       publishWorkflow,
-      ...(tokenExpiresAt ? { tokenExpiresAt } : {}),
+      ...(contentTokenExpiresAt ? { contentTokenExpiresAt } : {}),
+      ...(actionsTokenExpiresAt ? { actionsTokenExpiresAt } : {}),
     },
     site: {
       feedUrl: httpsUrl(env, 'BLOG_FEED_URL'),

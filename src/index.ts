@@ -53,10 +53,12 @@ async function start(): Promise<void> {
   }
 
   client = new Client({ intents: [GatewayIntentBits.Guilds] })
-  const github = new GitHubService(config.repositories.token, {
+  const committer = {
     name: config.site.authorName,
     email: config.site.authorEmail,
-  })
+  }
+  const github = new GitHubService(config.repositories.contentToken, committer)
+  const actionsGithub = new GitHubService(config.repositories.actionsToken, committer)
   const queues = new QueueService(config, github)
   const schedule = new ScheduleService(config, github, store)
   const posts = new PostService(config, github, queues, store)
@@ -89,7 +91,14 @@ async function start(): Promise<void> {
 
   client.on('interactionCreate', async (interaction) => {
     await guardInteraction(interaction, () =>
-      handleInteraction(interaction, { config, queues, posts, schedule, github, store: store! }),
+      handleInteraction(interaction, {
+        config,
+        queues,
+        posts,
+        schedule,
+        github: actionsGithub,
+        store: store!,
+      }),
     )
   })
   client.on('error', (error) => {

@@ -14,7 +14,8 @@ const env = {
   BLOG_CHANNEL_ID: '52345678901234567',
   BLOG_REPO: 'owner/control',
   DRAFTS_REPO: 'owner/drafts',
-  BLOG_PAT: 'fixture-token',
+  BLOG_CONTENT_PAT: 'fixture-content-token',
+  BLOG_ACTIONS_PAT: 'fixture-actions-token',
   PUBLISH_WORKFLOW: 'publish.yml',
   BLOG_FEED_URL: 'https://example.invalid/feed.json',
   BLOG_PUBLIC_URL: 'https://example.invalid/',
@@ -114,7 +115,7 @@ test('post creation writes privately first, queues idempotently, and never write
   }
 
   try {
-    const github = new GitHubService('fixture-token', {
+    const github = new GitHubService('fixture-content-token', {
       name: 'Test Author',
       email: 'test@example.invalid',
     })
