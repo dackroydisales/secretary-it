@@ -28,6 +28,23 @@ test('low regular-buffer notices are not suppressed by stocked emergency queues'
   ]), [['first', 8, 2, 8]])
 })
 
+test('a zero threshold warns only when the regular queue is empty', () => {
+  const zeroConfig = {
+    ...config,
+    queues: { ...config.queues, lowBufferThresholds: { first: 0, second: 0 } },
+  }
+  const emptySecond = stockedReserve.map((entry) => (
+    entry.name === 'second' ? { ...entry, ids: [] } : entry
+  ))
+
+  assert.deepEqual(findLowBuffers(stockedReserve, zeroConfig), [])
+  assert.deepEqual(findLowBuffers(emptySecond, zeroConfig).map((warning) => [
+    warning.queue,
+    warning.regularCount,
+    warning.threshold,
+  ]), [['second', 0, 0]])
+})
+
 test('sends one notice per cooldown and resets once the regular queue recovers', async () => {
   const values = new Map()
   const sent = []
