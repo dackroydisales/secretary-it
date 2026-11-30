@@ -71,6 +71,22 @@ function validationFingerprint(item: FeedItem): string {
     .digest('hex')
 }
 
+const TID_ALPHABET = '234567abcdefghijklmnopqrstuvwxyz'
+const TID_TIMESTAMP_MASK = (1n << 53n) - 1n
+
+function announcementRkey(item: FeedItem): string {
+  const publishedAt = Date.parse(item.date_published)
+  const timestamp = BigInt(Number.isFinite(publishedAt) ? publishedAt : Date.now()) * 1000n
+  const clock = BigInt(createHash('sha256').update(item.url).digest().readUInt16BE(0) & 1023)
+  let value = ((timestamp & TID_TIMESTAMP_MASK) << 10n) | clock
+  let rkey = ''
+  for (let index = 0; index < 13; index += 1) {
+    rkey = TID_ALPHABET[Number(value & 31n)] + rkey
+    value >>= 5n
+  }
+  return rkey
+}
+
 export type ForceAnnouncementResult =
   | { status: 'published' }
   | { status: 'already_announced' }
@@ -169,6 +185,7 @@ export class AnnouncementJob {
 
     const uri = await this.#bluesky.publish({
       id,
+      rkey: announcementRkey(item),
       text: content.text,
       facets: content.facets,
     })

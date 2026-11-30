@@ -53,6 +53,7 @@ test('Bluesky posts use stable IDs and an existing record is treated idempotentl
     })
     const record = {
       id: 'p-123456789abc',
+      rkey: '3jzfcijpj2z2a',
       text: 'Authored description\nhttps://example.invalid/posts/p-123456789abc/',
       facets: [{
         index: { byteStart: 21, byteEnd: 69 },
@@ -101,6 +102,7 @@ test('Bluesky sanitizes record validation details without response prose', async
     await assert.rejects(
       bluesky.publish({
         id: 'p-123456789abc',
+        rkey: '3jzfcijpj2z2a',
         text: 'fixture\nhttps://example.invalid/posts/p-123456789abc/',
         facets: [],
       }),

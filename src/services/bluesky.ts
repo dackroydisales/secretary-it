@@ -164,6 +164,7 @@ export class BlueskyService {
 
   async publish(input: {
     id: string
+    rkey: string
     text: string
     facets: Array<{
       index: { byteStart: number; byteEnd: number }
@@ -186,7 +187,7 @@ export class BlueskyService {
         body: {
           repo: session.did,
           collection: 'app.bsky.feed.post',
-          rkey: input.id,
+          rkey: input.rkey,
           record,
         },
       })
@@ -203,7 +204,7 @@ export class BlueskyService {
         query: {
           repo: session.did,
           collection: 'app.bsky.feed.post',
-          rkey: input.id,
+          rkey: input.rkey,
         },
       }).catch(() => {
         throw error

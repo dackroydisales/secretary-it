@@ -103,6 +103,7 @@ test('announcement polling establishes a baseline and posts each later item once
   assert.deepEqual(await job.poll(), { baseline: false, announced: 0 })
   assert.equal(published.length, 1)
   assert.equal(published[0].id, 'p-222222222222')
+  assert.match(published[0].rkey, /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/)
   assert.equal(published[0].text, 'Authored weekday body\nhttps://example.invalid/posts/p-222222222222/')
 })
 
@@ -142,5 +143,6 @@ test('a forced announcement posts one baselined item and never duplicates it', a
   assert.deepEqual(await job.announceOne('bad-id'), { status: 'invalid_id' })
   assert.equal(published.length, 1)
   assert.equal(published[0].id, 'p-111111111111')
+  assert.match(published[0].rkey, /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/)
   assert.equal(storeValues.get('bluesky_last_success') !== undefined, true)
 })
