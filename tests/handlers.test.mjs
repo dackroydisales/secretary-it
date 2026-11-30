@@ -68,6 +68,34 @@ test('/queue show suppresses embeds and previews the first 10 entries', async ()
   assert.doesNotMatch(JSON.stringify(replies[1].options.components), /Up|Down/)
 })
 
+test('/announce replies ephemerally and forces only the requested published ID', async () => {
+  const ids = []
+  const replies = []
+  const interaction = {
+    commandName: 'announce',
+    channelId: config.discord.secretaryChannelId,
+    user: { id: '32345678901234567' },
+    options: { getString: (name) => name === 'id' ? 'p-123456789abc' : null },
+    isChatInputCommand: () => true,
+    deferReply: async (options) => replies.push({ type: 'defer', options }),
+    editReply: async (options) => replies.push({ type: 'edit', options }),
+  }
+
+  await handleInteraction(interaction, {
+    config,
+    announcements: {
+      announceOne: async (id) => {
+        ids.push(id)
+        return { status: 'published' }
+      },
+    },
+  })
+
+  assert.deepEqual(ids, ['p-123456789abc'])
+  assert.equal(replies[0].options.flags, MessageFlags.Ephemeral)
+  assert.equal(replies[1].options, 'Announced `p-123456789abc` on Bluesky.')
+})
+
 test('selecting a queue item sends the complete post in ephemeral Discord messages', async () => {
   const id = 'p-123456789abc'
   const body = 'The full authored post. '.repeat(120)

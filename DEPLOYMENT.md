@@ -43,8 +43,9 @@ To enable automatic announcements from an existing account:
 1. Sign in to that account on Bluesky and create an **App Password** in **Settings → Privacy and Security → App Passwords**. Do not use the account's regular password.
 2. In the bot host's private environment/secret settings, set `BLUESKY_HANDLE` to the account handle (without `@`) and `BLUESKY_APP_PASSWORD` to the generated app password. Never paste the password into Discord, chat, logs, or this repository.
 3. Save the settings and restart the bot. `/status` should show Bluesky as configured.
-4. The first feed poll establishes a baseline and does not back-post existing articles. Newly appearing untitled weekday posts are posted as one post with as much authored body text as fits, followed by the article link; a truncation is marked with an ellipsis. Titled Saturday posts use the headline and link. No threads or generated summaries are made.
-5. Confirm a new announcement appears on the connected account after the next article enters the public feed. `/status` reports the last successful announcement time.
+4. The first feed poll establishes a baseline and does not back-post existing articles. If an article was already live when Bluesky was enabled, use `/announce id:<opaque-id>` to post that one feed item; the command is idempotent and does not back-post the rest of the feed.
+5. Newly appearing untitled weekday posts are posted as one post with as much authored body text as fits, followed by the article link; a truncation is marked with an ellipsis. Titled Saturday posts use the headline and link. No threads or generated summaries are made.
+6. Confirm a new announcement appears on the connected account after the next article enters the public feed. `/status` reports the last successful announcement time.
 
 Set both Bluesky variables or neither. If the account uses a custom domain, use its full handle (for example, `name.example.com`).
 

@@ -124,6 +124,7 @@ async function start(): Promise<void> {
         schedule,
         github,
         store: store!,
+        announcements,
       }),
     )
   })

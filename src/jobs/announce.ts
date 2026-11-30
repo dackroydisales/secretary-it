@@ -71,11 +71,21 @@ function validationFingerprint(item: FeedItem): string {
     .digest('hex')
 }
 
+export type ForceAnnouncementResult =
+  | { status: 'published' }
+  | { status: 'already_announced' }
+  | { status: 'not_found' }
+  | { status: 'invalid_id' }
+  | { status: 'too_long' }
+
+type PublishResult = 'published' | 'too_long'
+
 export class AnnouncementJob {
   readonly #feed: FeedService
   readonly #bluesky: BlueskyService
   readonly #store: StateStore
   readonly #notify: (message: string) => Promise<void>
+  #operation: Promise<unknown> = Promise.resolve()
 
   constructor(input: {
     feed: FeedService
@@ -90,14 +100,32 @@ export class AnnouncementJob {
   }
 
   async poll(): Promise<{ baseline: boolean; announced: number }> {
+    return this.#exclusive(() => this.#poll())
+  }
+
+  async announceOne(id: string): Promise<ForceAnnouncementResult> {
+    if (!PostIdSchema.safeParse(id).success) return { status: 'invalid_id' }
+    return this.#exclusive(async () => {
+      const items = await this.#feed.readItems()
+      const now = new Date().toISOString()
+      if (this.#store.get('feed_initialized') !== 'true') {
+        this.#establishBaseline(items, now)
+      }
+      const item = items.find((candidate) => postIdFromFeedItem(candidate) === id)
+      if (!item) return { status: 'not_found' }
+      if (this.#store.getAnnouncement(id, 'bluesky')) {
+        return { status: 'already_announced' }
+      }
+      const result = await this.#publishItem(item, id, now)
+      return result === 'published' ? { status: 'published' } : { status: 'too_long' }
+    })
+  }
+
+  async #poll(): Promise<{ baseline: boolean; announced: number }> {
     const items = await this.#feed.readItems()
     const now = new Date().toISOString()
     if (this.#store.get('feed_initialized') !== 'true') {
-      for (const item of items) {
-        const id = postIdFromFeedItem(item)
-        if (id) this.#store.markSeenPost(id, now)
-      }
-      this.#store.set('feed_initialized', 'true')
+      this.#establishBaseline(items, now)
       return { baseline: true, announced: 0 }
     }
 
@@ -109,32 +137,51 @@ export class AnnouncementJob {
       if (this.#store.hasSeenPost(id) || this.#store.getAnnouncement(id, 'bluesky')) {
         continue
       }
-      const validationKey = `announcement-validation:${id}`
-      const fingerprint = validationFingerprint(item)
-      if (this.#store.get(validationKey) === fingerprint) continue
-
-      let content: Announcement
-      try {
-        content = buildAnnouncement(item)
-      } catch (error) {
-        if (!(error instanceof AnnouncementValidationError)) throw error
-        this.#store.set(validationKey, fingerprint)
-        await this.#notify(`Could not announce \`${id}\`: authored announcement text is too long.`)
-        continue
-      }
-
-      const uri = await this.#bluesky.publish({
-        id,
-        text: content.text,
-        facets: content.facets,
-      })
-      this.#store.recordAnnouncement(id, 'bluesky', uri, now)
-      this.#store.markSeenPost(id, now)
-      this.#store.set('bluesky_last_success', now)
-      this.#store.delete(validationKey)
-      announced += 1
+      const result = await this.#publishItem(item, id, now)
+      if (result === 'published') announced += 1
     }
 
     return { baseline: false, announced }
+  }
+
+  #establishBaseline(items: FeedItem[], now: string): void {
+    for (const item of items) {
+      const id = postIdFromFeedItem(item)
+      if (id) this.#store.markSeenPost(id, now)
+    }
+    this.#store.set('feed_initialized', 'true')
+  }
+
+  async #publishItem(item: FeedItem, id: string, now: string): Promise<PublishResult> {
+    const validationKey = `announcement-validation:${id}`
+    const fingerprint = validationFingerprint(item)
+    if (this.#store.get(validationKey) === fingerprint) return 'too_long'
+
+    let content: Announcement
+    try {
+      content = buildAnnouncement(item)
+    } catch (error) {
+      if (!(error instanceof AnnouncementValidationError)) throw error
+      this.#store.set(validationKey, fingerprint)
+      await this.#notify(`Could not announce \`${id}\`: authored announcement text is too long.`)
+      return 'too_long'
+    }
+
+    const uri = await this.#bluesky.publish({
+      id,
+      text: content.text,
+      facets: content.facets,
+    })
+    this.#store.recordAnnouncement(id, 'bluesky', uri, now)
+    this.#store.markSeenPost(id, now)
+    this.#store.set('bluesky_last_success', now)
+    this.#store.delete(validationKey)
+    return 'published'
+  }
+
+  #exclusive<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.#operation.then(() => operation())
+    this.#operation = result.then(() => undefined, () => undefined)
+    return result
   }
 }

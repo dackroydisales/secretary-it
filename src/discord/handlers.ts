@@ -17,6 +17,7 @@ import type {
 import type { Config } from '../config.ts'
 import { isAuthorized } from '../config.ts'
 import type { StateStore } from '../db/store.ts'
+import type { AnnouncementJob } from '../jobs/announce.ts'
 import { createPostId, PostIdSchema } from '../post-id.ts'
 import type { QueueService } from '../services/queues.ts'
 import type { QueuePreview } from '../services/queues.ts'
@@ -113,6 +114,7 @@ function helpText(config: Config): string {
     '`/queue add name:<name> id:<id>` queues or moves an existing draft. Emergency queues accept only evergreen drafts with a matching queue hint.',
     '`/queue swap name:<name> first:<id> second:<id>` swaps two entries inside one queue.',
     '`/retract id:<id> requeue:<true|false>` requests a private workflow retraction after confirmation.',
+    '`/announce id:<id>` retries a Bluesky announcement for one already-published post; it does not back-post the feed.',
     'Use `/post evergreen:true` or `evergreen: true` in an essay attachment to mark a draft for an emergency shelf.',
     'Low-buffer warnings use configured thresholds for regular queues; reserve stock is reported separately and never suppresses the warning.',
     'When configured, Bluesky receives one post per new feed item: untitled weekday items use as much authored body text as fits plus a link; titled Saturday items use the headline plus a link.',
@@ -202,6 +204,7 @@ type HandlerDependencies = {
   schedule: ScheduleService
   github: GitHubService
   store: StateStore
+  announcements?: AnnouncementJob
 }
 
 function addComposeButtons(ownerId: string, id: string) {
@@ -221,7 +224,7 @@ async function handleCommand(
   interaction: ChatInputCommandInteraction,
   dependencies: HandlerDependencies,
 ): Promise<void> {
-  const { config, queues, store, schedule } = dependencies
+  const { config, queues, store, schedule, announcements } = dependencies
 
   if (!isAuthorized(config, interaction.user.id)) {
     await interaction.reply({
@@ -340,6 +343,51 @@ async function handleCommand(
       allowedMentions: { parse: [] },
     })
     await interaction.editReply('Posted the usage guide publicly in this channel.')
+    return
+  }
+
+  if (interaction.commandName === 'announce') {
+    const id = interaction.options.getString('id', true)
+    if (!PostIdSchema.safeParse(id).success) {
+      await interaction.reply({ content: 'That ID is invalid.', flags: MessageFlags.Ephemeral })
+      return
+    }
+    if (!announcements) {
+      await interaction.reply({
+        content: 'Bluesky is not configured.',
+        flags: MessageFlags.Ephemeral,
+      })
+      return
+    }
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+    try {
+      const result = await announcements.announceOne(id)
+      let message: string
+      switch (result.status) {
+        case 'published':
+          message = `Announced \`${id}\` on Bluesky.`
+          break
+        case 'already_announced':
+          message = `\`${id}\` was already announced on Bluesky.`
+          break
+        case 'not_found':
+          message = 'That ID was not found in the public feed window.'
+          break
+        case 'invalid_id':
+          message = 'That ID is invalid.'
+          break
+        case 'too_long':
+          message = `Could not announce \`${id}\`: authored announcement text is too long.`
+          break
+        default:
+          message = 'The Bluesky announcement could not be completed. Check the private logs before retrying.'
+      }
+      await interaction.editReply(message)
+    } catch (error) {
+      const kind = error instanceof Error ? error.name : 'unknown'
+      console.error(`Announcement command failed (${kind}).`)
+      await interaction.editReply('The Bluesky announcement could not be completed. Check the private logs before retrying.')
+    }
     return
   }
 

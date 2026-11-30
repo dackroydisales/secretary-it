@@ -36,7 +36,10 @@ test('help posts the guide publicly and queue add is grouped under queue', () =>
   const help = commands.find((command) => command.name === 'help')
   const queue = commands.find((command) => command.name === 'queue')
 
+  const announce = commands.find((command) => command.name === 'announce')
+
   assert.deepEqual(help.options, [])
+  assert.deepEqual(announce.options.map((option) => option.name), ['id'])
   assert.deepEqual(queue.options.map((option) => option.name), ['show', 'add', 'swap'])
   assert.deepEqual(queue.options[1].options.map((option) => option.name), ['name', 'id'])
   assert.deepEqual(queue.options[2].options.map((option) => option.name), ['name', 'first', 'second'])

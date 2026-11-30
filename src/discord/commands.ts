@@ -19,6 +19,17 @@ export function buildCommands(config: Config) {
       .setName('help')
       .setDescription('Post the command and Markdown-formatting guide in this channel.'),
     new SlashCommandBuilder()
+      .setName('announce')
+      .setDescription('Force one Bluesky announcement for an already-published post.')
+      .addStringOption((option) =>
+        option
+          .setName('id')
+          .setDescription('Opaque published ID.')
+          .setRequired(true)
+          .setMinLength(14)
+          .setMaxLength(14),
+      ),
+    new SlashCommandBuilder()
       .setName('queue')
       .setDescription('View queues or add an existing draft.')
       .addSubcommand((command) =>

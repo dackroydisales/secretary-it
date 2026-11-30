@@ -105,3 +105,42 @@ test('announcement polling establishes a baseline and posts each later item once
   assert.equal(published[0].id, 'p-222222222222')
   assert.equal(published[0].text, 'Authored weekday body\nhttps://example.invalid/posts/p-222222222222/')
 })
+
+test('a forced announcement posts one baselined item and never duplicates it', async () => {
+  const storeValues = new Map([['feed_initialized', 'true']])
+  const seen = new Set(['p-111111111111', 'p-222222222222'])
+  const sent = new Map()
+  const published = []
+  const job = new AnnouncementJob({
+    feed: {
+      readItems: async () => [
+        item('p-222222222222', { content_text: 'Second authored body' }),
+        item('p-111111111111', { content_text: 'First authored body' }),
+      ],
+    },
+    bluesky: {
+      publish: async (post) => {
+        published.push(post)
+        return `at://did:example/app.bsky.feed.post/${post.id}`
+      },
+    },
+    store: {
+      get: (key) => storeValues.get(key),
+      set: (key, value) => storeValues.set(key, value),
+      delete: (key) => storeValues.delete(key),
+      hasSeenPost: (id) => seen.has(id),
+      markSeenPost: (id) => seen.add(id),
+      getAnnouncement: (id, platform) => sent.get(`${platform}:${id}`),
+      recordAnnouncement: (id, platform, uri) => sent.set(`${platform}:${id}`, uri),
+    },
+    notify: async () => {},
+  })
+
+  assert.deepEqual(await job.announceOne('p-111111111111'), { status: 'published' })
+  assert.deepEqual(await job.announceOne('p-111111111111'), { status: 'already_announced' })
+  assert.deepEqual(await job.announceOne('p-999999999999'), { status: 'not_found' })
+  assert.deepEqual(await job.announceOne('bad-id'), { status: 'invalid_id' })
+  assert.equal(published.length, 1)
+  assert.equal(published[0].id, 'p-111111111111')
+  assert.equal(storeValues.get('bluesky_last_success') !== undefined, true)
+})
