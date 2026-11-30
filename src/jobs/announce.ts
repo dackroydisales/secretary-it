@@ -33,18 +33,40 @@ function fitAuthoredText(value: string, maximum: number): string {
   return `${parts.slice(0, maximum - 1).join('').trimEnd()}…`
 }
 
+// The feed carries the author's Markdown. Bluesky posts should contain the
+// author's words as plain text: link labels survive, link and image targets do
+// not, and the only added link remains the post permalink below.
+function plainAuthoredText(value: string): string {
+  return value
+    .replace(/\r\n?/g, '\n')
+    .replace(/!\[[^\]]*\]\((?:[^()]|\([^()]*\))*\)/g, '')
+    .replace(/<https?:\/\/[^>]+>/gi, '')
+    .replace(/\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+    .replace(/\\([!-/:-@[-`{-~])/g, '$1')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/__([^_\n]+)__/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '')
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 export function buildAnnouncement(item: FeedItem): Announcement {
   const urlLength = graphemes(item.url).length
   if (urlLength > MAX_POST_GRAPHEMES) {
     throw new AnnouncementValidationError('Post link exceeds the platform limit.')
   }
   const availableText = MAX_POST_GRAPHEMES - urlLength - 1
-  const authoredText = item.title?.trim()
-    ? fitAuthoredText(item.title.trim(), availableText)
-    : fitAuthoredText(
-      item.content_text?.trim() || item.summary?.trim() || '',
-      availableText,
-    )
+  const source = item.title?.trim()
+    ? item.title
+    : item.content_text?.trim() || item.summary?.trim() || ''
+  const authoredText = fitAuthoredText(plainAuthoredText(source), availableText)
   const text = authoredText ? `${authoredText}\n${item.url}` : item.url
 
   const byteStart = authoredText ? Buffer.byteLength(`${authoredText}\n`, 'utf8') : 0

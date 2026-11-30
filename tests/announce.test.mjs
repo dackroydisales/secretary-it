@@ -49,6 +49,28 @@ test('Saturday-style titled announcements use the authored headline and link, no
   assert.equal(linkOnly.text, 'https://example.invalid/posts/p-fedcba987654/')
 })
 
+test('announcements strip authored Markdown links and images but keep the post permalink', () => {
+  const titled = buildAnnouncement(item('p-999999999999', {
+    title: '[An authored headline](https://example.invalid/source)',
+    content_text: 'Ignored body.',
+  }))
+  const titleUrl = 'https://example.invalid/posts/p-999999999999/'
+  assert.equal(titled.text, `An authored headline\n${titleUrl}`)
+  assert.equal(titled.facets.length, 1)
+  assert.equal(titled.facets[0].index.byteStart, Buffer.byteLength('An authored headline\n'))
+  assert.equal(titled.facets[0].index.byteEnd, Buffer.byteLength(titled.text))
+  assert.equal(titled.facets[0].features[0].uri, titleUrl)
+
+  const weekday = buildAnnouncement(item('p-888888888888', {
+    content_text: 'A [linked phrase](https://example.invalid/source)\n\n![inline image](https://example.invalid/image.png)\n\nThe rest.',
+  }))
+  assert.equal(
+    weekday.text,
+    'A linked phrase\n\nThe rest.\nhttps://example.invalid/posts/p-888888888888/',
+  )
+  assert.equal(weekday.facets.length, 1)
+})
+
 test('feed reader caps its response, validates URLs, and returns only authored metadata', async () => {
   const oldFetch = globalThis.fetch
   globalThis.fetch = async () => new Response(JSON.stringify({
