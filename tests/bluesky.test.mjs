@@ -84,7 +84,7 @@ test('Bluesky sanitizes record validation details without response prose', async
     if (url.pathname.endsWith('/com.atproto.repo.createRecord')) {
       return Response.json({
         error: 'InvalidRequest',
-        message: 'Invalid app.bsky.feed.post record: Record/facets/0/index/byteStart must be an integer; private response prose',
+        message: 'Validation failed: Record/facets/0/index/byteStart must be an integer at https://example.invalid and "private response prose"',
       }, { status: 400 })
     }
     if (url.pathname.endsWith('/com.atproto.repo.getRecord')) {
@@ -109,7 +109,9 @@ test('Bluesky sanitizes record validation details without response prose', async
         assert.equal(error.status, 400)
         assert.equal(error.code, 'InvalidRequest')
         assert.equal(error.detail, 'Record/facets/0/index/byteStart: must be an integer')
+        assert.equal(error.debugMessage, 'Validation failed: Record/facets/0/index/byteStart must be an integer at <url> and <value>')
         assert.doesNotMatch(error.message, /private response prose/)
+        assert.doesNotMatch(error.message, /example\.invalid/)
         return true
       },
     )

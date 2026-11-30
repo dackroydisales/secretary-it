@@ -2,8 +2,9 @@ export class BlueskyError extends Error {
   readonly status: number
   readonly code?: string
   readonly detail?: string
+  readonly debugMessage?: string
 
-  constructor(status: number, code?: string, detail?: string) {
+  constructor(status: number, code?: string, detail?: string, debugMessage?: string) {
     const label = [code, detail].filter(Boolean).join(', ')
     super(label
       ? `Bluesky API request failed with ${status} (${label}).`
@@ -12,20 +13,39 @@ export class BlueskyError extends Error {
     this.status = status
     this.code = code
     this.detail = detail
+    this.debugMessage = debugMessage
   }
 }
 
-const RECORD_ERROR_PREFIX = 'Invalid app.bsky.feed.post record:'
+function redactBlueskyMessage(message: string): string | undefined {
+  const redacted = message
+    .replace(/https?:\/\/\S+/gi, '<url>')
+    .replace(/at:\/\/\S+/gi, '<at-uri>')
+    .replace(/(['"`])(?:\\.|(?!\1)[^\\])*\1/g, '<value>')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!redacted) return undefined
+  return redacted.slice(0, 240)
+}
 
 function safeRecordDetail(message: string): string | undefined {
-  if (!message.startsWith(RECORD_ERROR_PREFIX)) return undefined
-  const body = message.slice(RECORD_ERROR_PREFIX.length)
-  const field = body.match(/Record\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*/)?.[0]
-  if (!field) return undefined
-  const reason = body.match(
-    /must not be longer than \d+ graphemes|must be an integer|must be a string|must be a boolean|must be an object|must be an array|must be a valid [\w-]+|must be less than or equal to \d+|must be greater than or equal to \d+|must be at most \d+ characters|must be at least \d+ characters/i,
+  const compact = redactBlueskyMessage(message)
+  if (!compact) return undefined
+  const field = compact.match(/Record\/[A-Za-z0-9_./-]+/i)?.[0]
+    ?? compact.match(/(?:field|property|key)\s+[A-Za-z0-9_./-]+/i)?.[0]
+  const reasonSource = compact
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/(?:\s+(?:at|and))+\s*$/i, '')
+  const reason = reasonSource.match(
+    /must (?:not be longer than|be) [A-Za-z0-9 ,_>=+.-]{1,80}|should be [A-Za-z0-9 ,_>=+.-]{1,80}|expected [A-Za-z0-9 ,_>=+.-]{1,80}|invalid [A-Za-z0-9 ,_>=+.-]{1,80}|cannot be [A-Za-z0-9 ,_>=+.-]{1,80}|too (?:long|short)/i,
   )?.[0]
-  return reason ? `${field}: ${reason}` : field
+  const known = compact.match(
+    /Missing required field: [A-Za-z0-9_./-]+|Invalid [A-Za-z0-9_.-]+|Unsupported [A-Za-z0-9_.-]+|Unknown field [A-Za-z0-9_./-]+/i,
+  )?.[0]
+  if (field && reason) return `${field}: ${reason}`
+  if (field) return field
+  if (known) return known
+  return undefined
 }
 
 type Session = {
@@ -100,6 +120,7 @@ export class BlueskyService {
     if (!response.ok) {
       let code: string | undefined
       let detail: string | undefined
+      let debugMessage: string | undefined
       try {
         const body: unknown = await response.json()
         if (body && typeof body === 'object') {
@@ -109,12 +130,13 @@ export class BlueskyService {
           }
           if (typeof candidate.message === 'string') {
             detail = safeRecordDetail(candidate.message)
+            debugMessage = redactBlueskyMessage(candidate.message)
           }
         }
       } catch {
         // A non-JSON error body has no safe code or detail to report.
       }
-      throw new BlueskyError(response.status, code, detail)
+      throw new BlueskyError(response.status, code, detail, debugMessage)
     }
     const result: unknown = await response.json()
     if (!result || typeof result !== 'object') throw new Error('Bluesky response is invalid.')

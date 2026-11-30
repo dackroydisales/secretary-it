@@ -179,7 +179,10 @@ async function start(): Promise<void> {
         const detail = error instanceof BlueskyError
           ? `BlueskyError HTTP ${error.status}${annotated}`
           : error instanceof Error ? error.name : 'unknown error'
-        console.error(`Announcement poll failed (${detail}).`)
+        const debug = error instanceof BlueskyError && error.debugMessage
+          ? `; message: ${error.debugMessage}`
+          : ''
+        console.error(`Announcement poll failed (${detail}${debug}).`)
       } finally {
         pollingFeed = false
       }

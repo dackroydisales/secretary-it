@@ -392,7 +392,10 @@ async function handleCommand(
       const detail = error instanceof BlueskyError
         ? `BlueskyError HTTP ${error.status}${annotated}`
         : error instanceof Error ? error.name : 'unknown'
-      console.error(`Announcement command failed (${detail}).`)
+      const debug = error instanceof BlueskyError && error.debugMessage
+        ? `; message: ${error.debugMessage}`
+        : ''
+      console.error(`Announcement command failed (${detail}${debug}).`)
       await interaction.editReply(error instanceof BlueskyError
         ? `Bluesky rejected the announcement (HTTP ${error.status}${annotated}). Check the private Bluesky settings before retrying.`
         : 'The Bluesky announcement could not be completed. Check the private logs before retrying.')
