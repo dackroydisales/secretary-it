@@ -115,7 +115,7 @@ test('/announce reports a Bluesky HTTP failure without exposing credentials', as
       config,
       announcements: {
         announceOne: async () => {
-          throw new BlueskyError(401, 'InvalidHandle')
+          throw new BlueskyError(401, 'InvalidHandle', 'Record/text: invalid value')
         },
       },
     })
@@ -126,7 +126,7 @@ test('/announce reports a Bluesky HTTP failure without exposing credentials', as
   assert.equal(replies[0].options.flags, MessageFlags.Ephemeral)
   assert.equal(
     replies[1].options,
-    'Bluesky rejected the announcement (HTTP 401, InvalidHandle). Check the private Bluesky settings before retrying.',
+    'Bluesky rejected the announcement (HTTP 401, InvalidHandle, Record/text: invalid value). Check the private Bluesky settings before retrying.',
   )
   assert.equal(JSON.stringify(replies).includes('password'), false)
 })

@@ -74,7 +74,7 @@ test('Bluesky posts use stable IDs and an existing record is treated idempotentl
   }
 })
 
-test('Bluesky keeps the original error code when idempotency lookup also fails', async () => {
+test('Bluesky sanitizes record validation details without response prose', async () => {
   const oldFetch = globalThis.fetch
   globalThis.fetch = async (input) => {
     const url = new URL(input)
@@ -82,7 +82,10 @@ test('Bluesky keeps the original error code when idempotency lookup also fails',
       return Response.json({ did: 'did:example:author', accessJwt: 'fixture-jwt' })
     }
     if (url.pathname.endsWith('/com.atproto.repo.createRecord')) {
-      return Response.json({ error: 'InvalidRkey', message: 'private response prose' }, { status: 400 })
+      return Response.json({
+        error: 'InvalidRequest',
+        message: 'Invalid app.bsky.feed.post record: Record/facets/0/index/byteStart must be an integer; private response prose',
+      }, { status: 400 })
     }
     if (url.pathname.endsWith('/com.atproto.repo.getRecord')) {
       return Response.json({ error: 'RecordNotFound' }, { status: 400 })
@@ -104,7 +107,8 @@ test('Bluesky keeps the original error code when idempotency lookup also fails',
       (error) => {
         assert.ok(error instanceof BlueskyError)
         assert.equal(error.status, 400)
-        assert.equal(error.code, 'InvalidRkey')
+        assert.equal(error.code, 'InvalidRequest')
+        assert.equal(error.detail, 'Record/facets/0/index/byteStart: must be an integer')
         assert.doesNotMatch(error.message, /private response prose/)
         return true
       },

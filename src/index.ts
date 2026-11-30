@@ -172,9 +172,12 @@ async function start(): Promise<void> {
           console.log(`Announced ${result.announced} new feed item(s).`)
         }
       } catch (error) {
-        const code = error instanceof BlueskyError && error.code ? `, ${error.code}` : ''
+        const suffix = error instanceof BlueskyError
+          ? [error.code, error.detail].filter(Boolean).join(', ')
+          : ''
+        const annotated = suffix ? `, ${suffix}` : ''
         const detail = error instanceof BlueskyError
-          ? `BlueskyError HTTP ${error.status}${code}`
+          ? `BlueskyError HTTP ${error.status}${annotated}`
           : error instanceof Error ? error.name : 'unknown error'
         console.error(`Announcement poll failed (${detail}).`)
       } finally {

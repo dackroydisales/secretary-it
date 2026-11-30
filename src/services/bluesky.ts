@@ -1,15 +1,31 @@
 export class BlueskyError extends Error {
   readonly status: number
   readonly code?: string
+  readonly detail?: string
 
-  constructor(status: number, code?: string) {
-    super(code
-      ? `Bluesky API request failed with ${status} (${code}).`
+  constructor(status: number, code?: string, detail?: string) {
+    const label = [code, detail].filter(Boolean).join(', ')
+    super(label
+      ? `Bluesky API request failed with ${status} (${label}).`
       : `Bluesky API request failed with ${status}.`)
     this.name = 'BlueskyError'
     this.status = status
     this.code = code
+    this.detail = detail
   }
+}
+
+const RECORD_ERROR_PREFIX = 'Invalid app.bsky.feed.post record:'
+
+function safeRecordDetail(message: string): string | undefined {
+  if (!message.startsWith(RECORD_ERROR_PREFIX)) return undefined
+  const body = message.slice(RECORD_ERROR_PREFIX.length)
+  const field = body.match(/Record\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*/)?.[0]
+  if (!field) return undefined
+  const reason = body.match(
+    /must not be longer than \d+ graphemes|must be an integer|must be a string|must be a boolean|must be an object|must be an array|must be a valid [\w-]+|must be less than or equal to \d+|must be greater than or equal to \d+|must be at most \d+ characters|must be at least \d+ characters/i,
+  )?.[0]
+  return reason ? `${field}: ${reason}` : field
 }
 
 type Session = {
@@ -83,18 +99,22 @@ export class BlueskyService {
     })
     if (!response.ok) {
       let code: string | undefined
+      let detail: string | undefined
       try {
         const body: unknown = await response.json()
         if (body && typeof body === 'object') {
-          const candidate = (body as { error?: unknown }).error
-          if (typeof candidate === 'string' && /^[A-Za-z][A-Za-z0-9_]*$/.test(candidate)) {
-            code = candidate
+          const candidate = body as { error?: unknown; message?: unknown }
+          if (typeof candidate.error === 'string' && /^[A-Za-z][A-Za-z0-9_]*$/.test(candidate.error)) {
+            code = candidate.error
+          }
+          if (typeof candidate.message === 'string') {
+            detail = safeRecordDetail(candidate.message)
           }
         }
       } catch {
-        // A non-JSON error body has no safe code to report.
+        // A non-JSON error body has no safe code or detail to report.
       }
-      throw new BlueskyError(response.status, code)
+      throw new BlueskyError(response.status, code, detail)
     }
     const result: unknown = await response.json()
     if (!result || typeof result !== 'object') throw new Error('Bluesky response is invalid.')

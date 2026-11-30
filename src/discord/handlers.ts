@@ -385,13 +385,16 @@ async function handleCommand(
       }
       await interaction.editReply(message)
     } catch (error) {
-      const code = error instanceof BlueskyError && error.code ? `, ${error.code}` : ''
+      const suffix = error instanceof BlueskyError
+        ? [error.code, error.detail].filter(Boolean).join(', ')
+        : ''
+      const annotated = suffix ? `, ${suffix}` : ''
       const detail = error instanceof BlueskyError
-        ? `BlueskyError HTTP ${error.status}${code}`
+        ? `BlueskyError HTTP ${error.status}${annotated}`
         : error instanceof Error ? error.name : 'unknown'
       console.error(`Announcement command failed (${detail}).`)
       await interaction.editReply(error instanceof BlueskyError
-        ? `Bluesky rejected the announcement (HTTP ${error.status}${code}). Check the private Bluesky settings before retrying.`
+        ? `Bluesky rejected the announcement (HTTP ${error.status}${annotated}). Check the private Bluesky settings before retrying.`
         : 'The Bluesky announcement could not be completed. Check the private logs before retrying.')
     }
     return
