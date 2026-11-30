@@ -84,7 +84,7 @@ export class StateStore {
   ): void {
     this.#database.prepare(`
       INSERT INTO announced (slug, platform, uri, at) VALUES (?, ?, ?, ?)
-      ON CONFLICT(slug, platform) DO NOTHING
+      ON CONFLICT(slug, platform) DO UPDATE SET uri = excluded.uri, at = excluded.at
     `).run(slug, platform, uri, at)
   }
 

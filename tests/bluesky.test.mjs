@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BlueskyError, BlueskyService } from '../src/services/bluesky.ts'
+import { BlueskyError, blueskyPostRkey, BlueskyService } from '../src/services/bluesky.ts'
 
 test('Bluesky posts use stable IDs and an existing record is treated idempotently', async () => {
   const oldFetch = globalThis.fetch
@@ -70,6 +70,68 @@ test('Bluesky posts use stable IDs and an existing record is treated idempotentl
     assert.equal(sessionHost, 'bsky.social')
     assert.deepEqual([...repoHosts], ['pds.example'])
     assert.equal(records.size, 1)
+  } finally {
+    globalThis.fetch = oldFetch
+  }
+})
+
+test('Bluesky removes a stale announcement by its record key and ignores an absent record', async () => {
+  const oldFetch = globalThis.fetch
+  const requests = []
+  let attempts = 0
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input)
+    if (url.pathname.endsWith('/com.atproto.server.createSession')) {
+      return Response.json({
+        did: 'did:example:author',
+        accessJwt: 'fixture-jwt',
+        didDoc: {
+          service: [{
+            id: '#atproto_pds',
+            type: 'AtprotoData',
+            serviceEndpoint: 'https://pds.example',
+          }],
+        },
+      })
+    }
+    if (url.pathname.endsWith('/com.atproto.repo.deleteRecord')) {
+      attempts += 1
+      requests.push({ host: url.host, body: JSON.parse(String(init.body)) })
+      if (attempts === 1) return Response.json({ error: 'RecordNotFound' }, { status: 400 })
+      return Response.json({})
+    }
+    assert.fail(`Unexpected XRPC request ${url.pathname}`)
+  }
+
+  try {
+    const bluesky = new BlueskyService({
+      handle: 'author.example',
+      appPassword: 'fixture-password',
+    })
+    const uri = 'at://did:example:author/app.bsky.feed.post/3jzfcijpj2z2a'
+    assert.equal(blueskyPostRkey(uri), '3jzfcijpj2z2a')
+    assert.equal(blueskyPostRkey('at://did:example:author/app.bsky.feed.post/bad'), null)
+    await bluesky.remove(uri)
+    await bluesky.remove(uri)
+    assert.deepEqual(requests, [
+      {
+        host: 'pds.example',
+        body: {
+          repo: 'did:example:author',
+          collection: 'app.bsky.feed.post',
+          rkey: '3jzfcijpj2z2a',
+        },
+      },
+      {
+        host: 'pds.example',
+        body: {
+          repo: 'did:example:author',
+          collection: 'app.bsky.feed.post',
+          rkey: '3jzfcijpj2z2a',
+        },
+      },
+    ])
+    await assert.rejects(bluesky.remove('not-an-at-uri'), /Bluesky announcement URI is invalid/)
   } finally {
     globalThis.fetch = oldFetch
   }

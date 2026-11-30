@@ -368,6 +368,9 @@ async function handleCommand(
         case 'published':
           message = `Announced \`${id}\` on Bluesky.`
           break
+        case 'replaced':
+          message = `Replaced the earlier Bluesky announcement for \`${id}\`.`
+          break
         case 'already_announced':
           message = `\`${id}\` was already announced on Bluesky.`
           break

@@ -48,6 +48,15 @@ function safeRecordDetail(message: string): string | undefined {
   return undefined
 }
 
+export function blueskyPostRkey(uri: string): string | null {
+  if (!uri.startsWith('at://')) return null
+  const parts = uri.slice('at://'.length).split('/')
+  if (parts.length !== 3) return null
+  const [, collection, rkey] = parts
+  if (collection !== 'app.bsky.feed.post') return null
+  return /^[234567abcdefghijklmnopqrstuvwxyz]{13}$/.test(rkey) ? rkey : null
+}
+
 type Session = {
   did: string
   accessJwt: string
@@ -211,6 +220,31 @@ export class BlueskyService {
       })
       const value = existing.value as { text?: unknown } | undefined
       if (typeof existing.uri === 'string' && value?.text === input.text) return existing.uri
+      throw error
+    }
+  }
+
+  async remove(uri: string): Promise<void> {
+    const rkey = blueskyPostRkey(uri)
+    if (!rkey) throw new Error('Bluesky announcement URI is invalid.')
+    const session = await this.#ensureSession()
+    try {
+      await this.#request('com.atproto.repo.deleteRecord', {
+        method: 'POST',
+        auth: true,
+        serviceUrl: session.serviceUrl,
+        body: {
+          repo: session.did,
+          collection: 'app.bsky.feed.post',
+          rkey,
+        },
+      })
+    } catch (error) {
+      // A record the author already removed needs no further deletion.
+      if (error instanceof BlueskyError
+        && (error.status === 404 || ['RecordNotFound', 'NotFound'].includes(error.code ?? ''))) {
+        return
+      }
       throw error
     }
   }

@@ -97,6 +97,28 @@ test('/announce replies ephemerally and forces only the requested published ID',
   assert.equal(replies[1].options, 'Announced `p-123456789abc` on Bluesky.')
 })
 
+test('/announce reports when the earlier Bluesky post was replaced', async () => {
+  const replies = []
+  const interaction = {
+    commandName: 'announce',
+    channelId: config.discord.secretaryChannelId,
+    user: { id: '32345678901234567' },
+    options: { getString: (name) => name === 'id' ? 'p-123456789abc' : null },
+    isChatInputCommand: () => true,
+    deferReply: async (options) => replies.push({ type: 'defer', options }),
+    editReply: async (options) => replies.push({ type: 'edit', options }),
+  }
+
+  await handleInteraction(interaction, {
+    config,
+    announcements: {
+      announceOne: async () => ({ status: 'replaced' }),
+    },
+  })
+
+  assert.equal(replies[1].options, 'Replaced the earlier Bluesky announcement for `p-123456789abc`.')
+})
+
 test('/announce reports a Bluesky HTTP failure without exposing credentials', async () => {
   const replies = []
   const interaction = {

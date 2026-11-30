@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { StateStore } from '../db/store.ts'
 import { PostIdSchema } from '../post-id.ts'
-import type { BlueskyService } from '../services/bluesky.ts'
+import { blueskyPostRkey, type BlueskyService } from '../services/bluesky.ts'
 import type { FeedItem, FeedService } from '../services/feed.ts'
 
 export class AnnouncementValidationError extends Error {
@@ -94,13 +94,18 @@ function validationFingerprint(item: FeedItem): string {
 }
 
 const TID_ALPHABET = '234567abcdefghijklmnopqrstuvwxyz'
-const TID_TIMESTAMP_MASK = (1n << 53n) - 1n
+// 51 timestamp bits plus a 10-bit clock keep the first base32 character in
+// the TID-safe range while leaving room to mix in the content fingerprint.
+const TID_TIMESTAMP_MASK = (1n << 51n) - 1n
 
-function announcementRkey(item: FeedItem): string {
+function announcementRkey(item: FeedItem, text: string): string {
   const publishedAt = Date.parse(item.date_published)
   const timestamp = BigInt(Number.isFinite(publishedAt) ? publishedAt : Date.now()) * 1000n
-  const clock = BigInt(createHash('sha256').update(item.url).digest().readUInt16BE(0) & 1023)
-  let value = ((timestamp & TID_TIMESTAMP_MASK) << 10n) | clock
+  const digest = createHash('sha256').update(`${item.url}\0${text}`).digest()
+  const mixed = (timestamp & TID_TIMESTAMP_MASK)
+    ^ (digest.readBigUInt64BE(0) & TID_TIMESTAMP_MASK)
+  const clock = BigInt(digest.readUInt16BE(8) & 1023)
+  let value = (mixed << 10n) | clock
   let rkey = ''
   for (let index = 0; index < 13; index += 1) {
     rkey = TID_ALPHABET[Number(value & 31n)] + rkey
@@ -111,6 +116,7 @@ function announcementRkey(item: FeedItem): string {
 
 export type ForceAnnouncementResult =
   | { status: 'published' }
+  | { status: 'replaced' }
   | { status: 'already_announced' }
   | { status: 'not_found' }
   | { status: 'invalid_id' }
@@ -151,11 +157,18 @@ export class AnnouncementJob {
       }
       const item = items.find((candidate) => postIdFromFeedItem(candidate) === id)
       if (!item) return { status: 'not_found' }
-      if (this.#store.getAnnouncement(id, 'bluesky')) {
+
+      const prepared = await this.#prepare(item, id)
+      if (!prepared) return { status: 'too_long' }
+      const previousUri = this.#store.getAnnouncement(id, 'bluesky')
+      // A stored announcement with a different key means the authored content
+      // changed after it went out. Re-running /announce replaces that post
+      // instead of silently claiming the stale version is current.
+      if (previousUri && blueskyPostRkey(previousUri) === prepared.rkey) {
         return { status: 'already_announced' }
       }
-      const result = await this.#publishItem(item, id, now)
-      return result === 'published' ? { status: 'published' } : { status: 'too_long' }
+      const result = await this.#publishPrepared(item, id, now, prepared, previousUri)
+      return { status: result }
     })
   }
 
@@ -190,10 +203,13 @@ export class AnnouncementJob {
     this.#store.set('feed_initialized', 'true')
   }
 
-  async #publishItem(item: FeedItem, id: string, now: string): Promise<PublishResult> {
+  async #prepare(
+    item: FeedItem,
+    id: string,
+  ): Promise<{ content: Announcement; rkey: string } | undefined> {
     const validationKey = `announcement-validation:${id}`
     const fingerprint = validationFingerprint(item)
-    if (this.#store.get(validationKey) === fingerprint) return 'too_long'
+    if (this.#store.get(validationKey) === fingerprint) return undefined
 
     let content: Announcement
     try {
@@ -202,20 +218,37 @@ export class AnnouncementJob {
       if (!(error instanceof AnnouncementValidationError)) throw error
       this.#store.set(validationKey, fingerprint)
       await this.#notify(`Could not announce \`${id}\`: authored announcement text is too long.`)
-      return 'too_long'
+      return undefined
     }
+    return { content, rkey: announcementRkey(item, content.text) }
+  }
 
+  async #publishItem(item: FeedItem, id: string, now: string): Promise<PublishResult> {
+    const prepared = await this.#prepare(item, id)
+    if (!prepared) return 'too_long'
+    const result = await this.#publishPrepared(item, id, now, prepared)
+    return result === 'published' ? 'published' : 'too_long'
+  }
+
+  async #publishPrepared(
+    item: FeedItem,
+    id: string,
+    now: string,
+    prepared: { content: Announcement; rkey: string },
+    previousUri?: string,
+  ): Promise<'published' | 'replaced'> {
+    if (previousUri) await this.#bluesky.remove(previousUri)
     const uri = await this.#bluesky.publish({
       id,
-      rkey: announcementRkey(item),
-      text: content.text,
-      facets: content.facets,
+      rkey: prepared.rkey,
+      text: prepared.content.text,
+      facets: prepared.content.facets,
     })
     this.#store.recordAnnouncement(id, 'bluesky', uri, now)
     this.#store.markSeenPost(id, now)
     this.#store.set('bluesky_last_success', now)
-    this.#store.delete(validationKey)
-    return 'published'
+    this.#store.delete(`announcement-validation:${id}`)
+    return previousUri ? 'replaced' : 'published'
   }
 
   #exclusive<T>(operation: () => Promise<T>): Promise<T> {

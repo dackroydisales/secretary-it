@@ -112,7 +112,7 @@ test('announcement polling establishes a baseline and posts each later item once
     bluesky: {
       publish: async (post) => {
         published.push(post)
-        return `at://did:example/app.bsky.feed.post/${post.id}`
+        return `at://did:example/app.bsky.feed.post/${post.rkey}`
       },
     },
     store,
@@ -125,8 +125,56 @@ test('announcement polling establishes a baseline and posts each later item once
   assert.deepEqual(await job.poll(), { baseline: false, announced: 0 })
   assert.equal(published.length, 1)
   assert.equal(published[0].id, 'p-222222222222')
-  assert.match(published[0].rkey, /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/)
+  assert.match(published[0].rkey, /^[234567][234567abcdefghijklmnopqrstuvwxyz]{12}$/)
   assert.equal(published[0].text, 'Authored weekday body\nhttps://example.invalid/posts/p-222222222222/')
+})
+
+test('a forced announcement replaces a stale Bluesky post when authored text changes', async () => {
+  const oldUri = 'at://did:example/app.bsky.feed.post/3jzfcijpj2z2a'
+  const storeValues = new Map([['feed_initialized', 'true']])
+  const sent = new Map([['bluesky:p-111111111111', oldUri]])
+  const seen = new Set(['p-111111111111'])
+  const removed = []
+  const published = []
+  const job = new AnnouncementJob({
+    feed: {
+      readItems: async () => [
+        item('p-111111111111', {
+          content_text: 'A [linked phrase](https://example.invalid/source).',
+        }),
+      ],
+    },
+    bluesky: {
+      remove: async (uri) => { removed.push(uri) },
+      publish: async (post) => {
+        published.push(post)
+        return `at://did:example/app.bsky.feed.post/${post.rkey}`
+      },
+    },
+    store: {
+      get: (key) => storeValues.get(key),
+      set: (key, value) => storeValues.set(key, value),
+      delete: (key) => storeValues.delete(key),
+      hasSeenPost: (id) => seen.has(id),
+      markSeenPost: (id) => seen.add(id),
+      getAnnouncement: (id, platform) => sent.get(`${platform}:${id}`),
+      recordAnnouncement: (id, platform, uri) => sent.set(`${platform}:${id}`, uri),
+    },
+    notify: async () => {},
+  })
+
+  assert.deepEqual(await job.announceOne('p-111111111111'), { status: 'replaced' })
+  assert.deepEqual(removed, [oldUri])
+  assert.equal(published.length, 1)
+  assert.notEqual(published[0].rkey, '3jzfcijpj2z2a')
+  assert.equal(
+    sent.get('bluesky:p-111111111111'),
+    `at://did:example/app.bsky.feed.post/${published[0].rkey}`,
+  )
+
+  assert.deepEqual(await job.announceOne('p-111111111111'), { status: 'already_announced' })
+  assert.equal(removed.length, 1)
+  assert.equal(published.length, 1)
 })
 
 test('a forced announcement posts one baselined item and never duplicates it', async () => {
@@ -144,7 +192,7 @@ test('a forced announcement posts one baselined item and never duplicates it', a
     bluesky: {
       publish: async (post) => {
         published.push(post)
-        return `at://did:example/app.bsky.feed.post/${post.id}`
+        return `at://did:example/app.bsky.feed.post/${post.rkey}`
       },
     },
     store: {
@@ -165,6 +213,6 @@ test('a forced announcement posts one baselined item and never duplicates it', a
   assert.deepEqual(await job.announceOne('bad-id'), { status: 'invalid_id' })
   assert.equal(published.length, 1)
   assert.equal(published[0].id, 'p-111111111111')
-  assert.match(published[0].rkey, /^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/)
+  assert.match(published[0].rkey, /^[234567][234567abcdefghijklmnopqrstuvwxyz]{12}$/)
   assert.equal(storeValues.get('bluesky_last_success') !== undefined, true)
 })
