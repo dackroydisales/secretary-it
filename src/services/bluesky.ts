@@ -120,6 +120,9 @@ export class BlueskyService {
       return result.uri
     } catch (error) {
       if (!(error instanceof BlueskyError) || ![400, 409].includes(error.status)) throw error
+      // Only duplicate-record responses can be made idempotent. Any other
+      // rejection is reported as-is, including its error code.
+      if (error.code && error.code !== 'RecordAlreadyExists') throw error
       const existing = await this.#request('com.atproto.repo.getRecord', {
         auth: true,
         query: {
@@ -127,6 +130,8 @@ export class BlueskyService {
           collection: 'app.bsky.feed.post',
           rkey: input.id,
         },
+      }).catch(() => {
+        throw error
       })
       const value = existing.value as { text?: unknown } | undefined
       if (typeof existing.uri === 'string' && value?.text === input.text) return existing.uri

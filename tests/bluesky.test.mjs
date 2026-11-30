@@ -57,7 +57,7 @@ test('Bluesky posts use stable IDs and an existing record is treated idempotentl
   }
 })
 
-test('Bluesky error codes are preserved without response prose', async () => {
+test('Bluesky keeps the original error code when idempotency lookup also fails', async () => {
   const oldFetch = globalThis.fetch
   globalThis.fetch = async (input) => {
     const url = new URL(input)
@@ -68,10 +68,7 @@ test('Bluesky error codes are preserved without response prose', async () => {
       return Response.json({ error: 'InvalidRkey', message: 'private response prose' }, { status: 400 })
     }
     if (url.pathname.endsWith('/com.atproto.repo.getRecord')) {
-      return Response.json({
-        uri: 'at://did:example:author/app.bsky.feed.post/p-123456789abc',
-        value: { text: 'different fixture text' },
-      })
+      return Response.json({ error: 'RecordNotFound' }, { status: 400 })
     }
     assert.fail(`Unexpected XRPC request ${url.pathname}`)
   }
