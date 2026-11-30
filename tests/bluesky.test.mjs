@@ -5,14 +5,28 @@ import { BlueskyError, BlueskyService } from '../src/services/bluesky.ts'
 test('Bluesky posts use stable IDs and an existing record is treated idempotently', async () => {
   const oldFetch = globalThis.fetch
   const records = new Map()
+  const repoHosts = new Set()
   let sessions = 0
+  let sessionHost
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(input)
     if (url.pathname.endsWith('/com.atproto.server.createSession')) {
       sessions += 1
-      return Response.json({ did: 'did:example:author', accessJwt: 'fixture-jwt' })
+      sessionHost = url.host
+      return Response.json({
+        did: 'did:example:author',
+        accessJwt: 'fixture-jwt',
+        didDoc: {
+          service: [{
+            id: '#atproto_pds',
+            type: 'AtprotoData',
+            serviceEndpoint: 'https://pds.example',
+          }],
+        },
+      })
     }
     if (url.pathname.endsWith('/com.atproto.repo.createRecord')) {
+      repoHosts.add(url.host)
       const body = JSON.parse(String(init.body))
       const key = body.record.$type + ':' + body.rkey
       if (records.has(key)) return Response.json({ error: 'RecordAlreadyExists' }, { status: 409 })
@@ -20,6 +34,7 @@ test('Bluesky posts use stable IDs and an existing record is treated idempotentl
       return Response.json({ uri: `at://did:example:author/${body.record.$type}/${body.rkey}` })
     }
     if (url.pathname.endsWith('/com.atproto.repo.getRecord')) {
+      repoHosts.add(url.host)
       const key = `${url.searchParams.get('collection')}:${url.searchParams.get('rkey')}`
       const value = records.get(key)
       if (!value) return Response.json({ error: 'NotFound' }, { status: 404 })
@@ -51,6 +66,8 @@ test('Bluesky posts use stable IDs and an existing record is treated idempotentl
     const retry = await bluesky.publish(record)
     assert.equal(first, retry)
     assert.equal(sessions, 1)
+    assert.equal(sessionHost, 'bsky.social')
+    assert.deepEqual([...repoHosts], ['pds.example'])
     assert.equal(records.size, 1)
   } finally {
     globalThis.fetch = oldFetch

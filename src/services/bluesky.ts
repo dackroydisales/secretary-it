@@ -15,6 +15,30 @@ export class BlueskyError extends Error {
 type Session = {
   did: string
   accessJwt: string
+  serviceUrl: URL
+}
+
+function pdsEndpoint(didDoc: unknown): URL | undefined {
+  if (!didDoc || typeof didDoc !== 'object') return undefined
+  const services = (didDoc as { service?: unknown }).service
+  if (!Array.isArray(services)) return undefined
+  for (const entry of services) {
+    if (!entry || typeof entry !== 'object') continue
+    const candidate = entry as {
+      id?: unknown
+      type?: unknown
+      serviceEndpoint?: unknown
+    }
+    if (candidate.id !== '#atproto_pds' && candidate.type !== 'AtprotoData') continue
+    if (typeof candidate.serviceEndpoint !== 'string') continue
+    try {
+      const url = new URL(candidate.serviceEndpoint)
+      if (url.protocol === 'https:') return url
+    } catch {
+      // An invalid DID document service entry is ignored.
+    }
+  }
+  return undefined
 }
 
 export class BlueskyService {
@@ -39,8 +63,10 @@ export class BlueskyService {
     body?: unknown
     query?: Record<string, string>
     auth?: boolean
+    serviceUrl?: URL
   } = {}): Promise<Record<string, unknown>> {
-    const url = new URL(`/xrpc/${path}`, this.#serviceUrl)
+    const serviceUrl = input.serviceUrl ?? this.#session?.serviceUrl ?? this.#serviceUrl
+    const url = new URL(`/xrpc/${path}`, serviceUrl)
     for (const [key, value] of Object.entries(input.query ?? {})) {
       url.searchParams.set(key, value)
     }
@@ -80,11 +106,16 @@ export class BlueskyService {
     const value = await this.#request('com.atproto.server.createSession', {
       method: 'POST',
       body: { identifier: this.#handle, password: this.#appPassword },
+      serviceUrl: this.#serviceUrl,
     })
     if (typeof value.did !== 'string' || typeof value.accessJwt !== 'string') {
       throw new Error('Bluesky session response is incomplete.')
     }
-    this.#session = { did: value.did, accessJwt: value.accessJwt }
+    this.#session = {
+      did: value.did,
+      accessJwt: value.accessJwt,
+      serviceUrl: pdsEndpoint(value.didDoc) ?? this.#serviceUrl,
+    }
     this.#sessionExpiresAt = Date.now() + 45 * 60 * 1000
     return this.#session
   }
@@ -109,6 +140,7 @@ export class BlueskyService {
       const result = await this.#request('com.atproto.repo.createRecord', {
         method: 'POST',
         auth: true,
+        serviceUrl: session.serviceUrl,
         body: {
           repo: session.did,
           collection: 'app.bsky.feed.post',
@@ -125,6 +157,7 @@ export class BlueskyService {
       if (error.code && error.code !== 'RecordAlreadyExists') throw error
       const existing = await this.#request('com.atproto.repo.getRecord', {
         auth: true,
+        serviceUrl: session.serviceUrl,
         query: {
           repo: session.did,
           collection: 'app.bsky.feed.post',
