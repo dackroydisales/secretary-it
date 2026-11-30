@@ -24,6 +24,7 @@ import type { QueuePreview } from '../services/queues.ts'
 import type { PostService } from '../services/posts.ts'
 import type { ScheduleService } from '../services/schedule.ts'
 import type { GitHubService } from '../services/github.ts'
+import { BlueskyError } from '../services/bluesky.ts'
 import {
   DraftQueueError,
   DraftValidationError,
@@ -384,9 +385,13 @@ async function handleCommand(
       }
       await interaction.editReply(message)
     } catch (error) {
-      const kind = error instanceof Error ? error.name : 'unknown'
-      console.error(`Announcement command failed (${kind}).`)
-      await interaction.editReply('The Bluesky announcement could not be completed. Check the private logs before retrying.')
+      const detail = error instanceof BlueskyError
+        ? `BlueskyError HTTP ${error.status}`
+        : error instanceof Error ? error.name : 'unknown'
+      console.error(`Announcement command failed (${detail}).`)
+      await interaction.editReply(error instanceof BlueskyError
+        ? `Bluesky rejected the announcement (HTTP ${error.status}). Check the private Bluesky settings before retrying.`
+        : 'The Bluesky announcement could not be completed. Check the private logs before retrying.')
     }
     return
   }

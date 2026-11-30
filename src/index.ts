@@ -7,7 +7,7 @@ import { registerCommands } from './discord/register.ts'
 import { StateStore } from './db/store.ts'
 import { LowBufferMonitor } from './jobs/low-buffer.ts'
 import { AnnouncementJob } from './jobs/announce.ts'
-import { BlueskyService } from './services/bluesky.ts'
+import { BlueskyError, BlueskyService } from './services/bluesky.ts'
 import { FeedService } from './services/feed.ts'
 import { GitHubError, GitHubService } from './services/github.ts'
 import { PostService } from './services/posts.ts'
@@ -172,7 +172,10 @@ async function start(): Promise<void> {
           console.log(`Announced ${result.announced} new feed item(s).`)
         }
       } catch (error) {
-        console.error(`Announcement poll failed (${error instanceof Error ? error.name : 'unknown error'}).`)
+        const detail = error instanceof BlueskyError
+          ? `BlueskyError HTTP ${error.status}`
+          : error instanceof Error ? error.name : 'unknown error'
+        console.error(`Announcement poll failed (${detail}).`)
       } finally {
         pollingFeed = false
       }

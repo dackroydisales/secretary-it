@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { MessageFlags } from 'discord.js'
 import { loadConfig } from '../src/config.ts'
 import { handleInteraction } from '../src/discord/handlers.ts'
+import { BlueskyError } from '../src/services/bluesky.ts'
 
 const config = loadConfig({
   DISCORD_TOKEN: 'fixture-token',
@@ -94,6 +95,40 @@ test('/announce replies ephemerally and forces only the requested published ID',
   assert.deepEqual(ids, ['p-123456789abc'])
   assert.equal(replies[0].options.flags, MessageFlags.Ephemeral)
   assert.equal(replies[1].options, 'Announced `p-123456789abc` on Bluesky.')
+})
+
+test('/announce reports a Bluesky HTTP failure without exposing credentials', async () => {
+  const replies = []
+  const interaction = {
+    commandName: 'announce',
+    channelId: config.discord.secretaryChannelId,
+    user: { id: '32345678901234567' },
+    options: { getString: () => 'p-123456789abc' },
+    isChatInputCommand: () => true,
+    deferReply: async (options) => replies.push({ type: 'defer', options }),
+    editReply: async (options) => replies.push({ type: 'edit', options }),
+  }
+  const originalError = console.error
+  console.error = () => {}
+  try {
+    await handleInteraction(interaction, {
+      config,
+      announcements: {
+        announceOne: async () => {
+          throw new BlueskyError(401)
+        },
+      },
+    })
+  } finally {
+    console.error = originalError
+  }
+
+  assert.equal(replies[0].options.flags, MessageFlags.Ephemeral)
+  assert.equal(
+    replies[1].options,
+    'Bluesky rejected the announcement (HTTP 401). Check the private Bluesky settings before retrying.',
+  )
+  assert.equal(JSON.stringify(replies).includes('password'), false)
 })
 
 test('selecting a queue item sends the complete post in ephemeral Discord messages', async () => {
