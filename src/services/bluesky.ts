@@ -1,10 +1,14 @@
 export class BlueskyError extends Error {
   readonly status: number
+  readonly code?: string
 
-  constructor(status: number) {
-    super(`Bluesky API request failed with ${status}.`)
+  constructor(status: number, code?: string) {
+    super(code
+      ? `Bluesky API request failed with ${status} (${code}).`
+      : `Bluesky API request failed with ${status}.`)
     this.name = 'BlueskyError'
     this.status = status
+    this.code = code
   }
 }
 
@@ -51,7 +55,21 @@ export class BlueskyService {
       ...(input.body ? { body: JSON.stringify(input.body) } : {}),
       signal: AbortSignal.timeout(15_000),
     })
-    if (!response.ok) throw new BlueskyError(response.status)
+    if (!response.ok) {
+      let code: string | undefined
+      try {
+        const body: unknown = await response.json()
+        if (body && typeof body === 'object') {
+          const candidate = (body as { error?: unknown }).error
+          if (typeof candidate === 'string' && /^[A-Za-z][A-Za-z0-9_]*$/.test(candidate)) {
+            code = candidate
+          }
+        }
+      } catch {
+        // A non-JSON error body has no safe code to report.
+      }
+      throw new BlueskyError(response.status, code)
+    }
     const result: unknown = await response.json()
     if (!result || typeof result !== 'object') throw new Error('Bluesky response is invalid.')
     return result as Record<string, unknown>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BlueskyService } from '../src/services/bluesky.ts'
+import { BlueskyError, BlueskyService } from '../src/services/bluesky.ts'
 
 test('Bluesky posts use stable IDs and an existing record is treated idempotently', async () => {
   const oldFetch = globalThis.fetch
@@ -52,6 +52,49 @@ test('Bluesky posts use stable IDs and an existing record is treated idempotentl
     assert.equal(first, retry)
     assert.equal(sessions, 1)
     assert.equal(records.size, 1)
+  } finally {
+    globalThis.fetch = oldFetch
+  }
+})
+
+test('Bluesky error codes are preserved without response prose', async () => {
+  const oldFetch = globalThis.fetch
+  globalThis.fetch = async (input) => {
+    const url = new URL(input)
+    if (url.pathname.endsWith('/com.atproto.server.createSession')) {
+      return Response.json({ did: 'did:example:author', accessJwt: 'fixture-jwt' })
+    }
+    if (url.pathname.endsWith('/com.atproto.repo.createRecord')) {
+      return Response.json({ error: 'InvalidRkey', message: 'private response prose' }, { status: 400 })
+    }
+    if (url.pathname.endsWith('/com.atproto.repo.getRecord')) {
+      return Response.json({
+        uri: 'at://did:example:author/app.bsky.feed.post/p-123456789abc',
+        value: { text: 'different fixture text' },
+      })
+    }
+    assert.fail(`Unexpected XRPC request ${url.pathname}`)
+  }
+
+  try {
+    const bluesky = new BlueskyService({
+      handle: 'author.example',
+      appPassword: 'fixture-password',
+    })
+    await assert.rejects(
+      bluesky.publish({
+        id: 'p-123456789abc',
+        text: 'fixture\nhttps://example.invalid/posts/p-123456789abc/',
+        facets: [],
+      }),
+      (error) => {
+        assert.ok(error instanceof BlueskyError)
+        assert.equal(error.status, 400)
+        assert.equal(error.code, 'InvalidRkey')
+        assert.doesNotMatch(error.message, /private response prose/)
+        return true
+      },
+    )
   } finally {
     globalThis.fetch = oldFetch
   }
