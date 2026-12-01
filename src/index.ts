@@ -7,6 +7,7 @@ import { registerCommands } from './discord/register.ts'
 import { StateStore } from './db/store.ts'
 import { LowBufferMonitor } from './jobs/low-buffer.ts'
 import { AnnouncementJob } from './jobs/announce.ts'
+import { SlotDispatcher } from './jobs/slot-dispatcher.ts'
 import { BlueskyError, BlueskyService } from './services/bluesky.ts'
 import { FeedService } from './services/feed.ts'
 import { GitHubError, GitHubService } from './services/github.ts'
@@ -160,6 +161,23 @@ async function start(): Promise<void> {
   void checkBuffer()
   const bufferTimer = setInterval(() => void checkBuffer(), 15 * 60 * 1000)
   bufferTimer.unref()
+
+  const dispatcher = new SlotDispatcher({ config, github, schedule, store })
+  let checkingSlots = false
+  const checkSlots = async () => {
+    if (checkingSlots) return
+    checkingSlots = true
+    try {
+      await dispatcher.check()
+    } catch (error) {
+      console.error(`Slot dispatcher failed (${error instanceof Error ? error.name : 'unknown error'}).`)
+    } finally {
+      checkingSlots = false
+    }
+  }
+  void checkSlots()
+  const slotTimer = setInterval(() => void checkSlots(), 30 * 1000)
+  slotTimer.unref()
 
   if (announcements) {
     let pollingFeed = false

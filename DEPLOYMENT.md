@@ -36,6 +36,8 @@ Repository names, branches, workflow filename, public feed/site URLs, and reposi
 
 The low-buffer monitor is informational and does not publish. `LOW_BUFFER_THRESHOLDS` maps each configured base queue to its warning depth; reserve-shelf stock does not suppress a low regular-buffer notice. A threshold of `0` warns only when that regular queue is empty. Publishing remains controlled by the private workflow's pause setting.
 
+The slot dispatcher checks every 30 seconds and calls `workflow_dispatch` with `action=tick` when a schedule boundary opens. This replaces GitHub's best-effort `schedule` trigger as the primary publish path; the cron entries stay as a fallback. The dispatcher reads the private schedule through `BLOG_PAT`, records each dispatched slot in `DB_PATH`, and retries a failed dispatch up to four times while the slot remains within `lateness_min`. A paused schedule dispatches nothing. Because the private workflow ledger makes ticks idempotent, an extra tick cannot publish the same slot twice. Keep the bot running continuously for unattended publishing; a bot restart inside an open window dispatches that slot once.
+
 ## Bluesky account
 
 To enable automatic announcements from an existing account:
