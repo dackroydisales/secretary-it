@@ -189,3 +189,109 @@ test('selecting a queue item sends the complete post in ephemeral Discord messag
   })
   assert.equal(fullParts.join(''), `# Authored headline\n\n${body.trim()}`)
 })
+
+test('the compose review row offers Save privately, Go back to edit, and Cancel', async () => {
+  const replies = []
+  const interaction = {
+    customId: 'compose:first:32345678901234567:p-123456789abc:0',
+    channelId: config.discord.secretaryChannelId,
+    user: { id: '32345678901234567' },
+    fields: { getTextInputValue: (name) => name === 'body' ? 'Authored body' : '' },
+    isModalSubmit: () => true,
+    isChatInputCommand: () => false,
+    isButton: () => false,
+    isStringSelectMenu: () => false,
+    reply: async (options) => replies.push(options),
+  }
+
+  await handleInteraction(interaction, { config, store: { saveDraft: () => {} } })
+
+  const row = replies[0].components[0].toJSON()
+  assert.deepEqual(row.components.map((button) => button.label), [
+    'Save privately',
+    'Go back to edit',
+    'Cancel',
+  ])
+})
+
+test('the compose edit button reopens the same draft in a prefilled modal', async () => {
+  const id = 'p-123456789abc'
+  const modals = []
+  const store = {
+    getDraft: () => ({
+      id,
+      title: null,
+      body: 'Authored body',
+      queue: 'first',
+      description: 'Authored description',
+      tags_json: '["one"]',
+      evergreen: 0,
+      status: 'compose',
+    }),
+  }
+  const interaction = {
+    customId: `compose:edit:32345678901234567:${id}`,
+    channelId: config.discord.secretaryChannelId,
+    user: { id: '32345678901234567' },
+    isButton: () => true,
+    isModalSubmit: () => false,
+    isChatInputCommand: () => false,
+    isStringSelectMenu: () => false,
+    showModal: async (modal) => modals.push(modal),
+    reply: async () => { throw new Error('unexpected reply') },
+  }
+
+  await handleInteraction(interaction, { config, store })
+
+  assert.equal(modals.length, 1)
+  const json = modals[0].toJSON()
+  assert.equal(json.custom_id, `compose:edit:first:32345678901234567:${id}:0`)
+  assert.deepEqual(
+    json.components.flatMap((row) => row.components).map((field) => field.value),
+    ['Authored body', 'one'],
+  )
+})
+
+test('submitting an edited form keeps the authored description and the same ID', async () => {
+  const id = 'p-123456789abc'
+  const saved = []
+  const replies = []
+  const fields = {
+    body: 'Revised body',
+    tags: 'two',
+  }
+  const store = {
+    getDraft: () => ({
+      id,
+      title: null,
+      body: 'Original body',
+      queue: 'first',
+      description: 'Authored description',
+      tags_json: '["one"]',
+      evergreen: 0,
+      status: 'compose',
+    }),
+    saveDraft: (draft) => saved.push(draft),
+  }
+  const interaction = {
+    customId: `compose:edit:first:32345678901234567:${id}:0`,
+    channelId: config.discord.secretaryChannelId,
+    user: { id: '32345678901234567' },
+    fields: { getTextInputValue: (name) => fields[name] ?? '' },
+    isModalSubmit: () => true,
+    isChatInputCommand: () => false,
+    isButton: () => false,
+    isStringSelectMenu: () => false,
+    reply: async (options) => replies.push(options),
+  }
+
+  await handleInteraction(interaction, { config, store })
+
+  assert.equal(saved.length, 1)
+  assert.equal(saved[0].id, id)
+  assert.equal(saved[0].description, 'Authored description')
+  assert.equal(saved[0].body, 'Revised body')
+  assert.deepEqual(saved[0].tags, ['two'])
+  assert.equal(replies[0].flags, MessageFlags.Ephemeral)
+  assert.match(replies[0].content, /Go back to edit/)
+})

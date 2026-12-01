@@ -34,7 +34,7 @@ import {
   serializeDraft,
 } from '../services/posts.ts'
 import { normalizeDiscordMarkdown } from '../markdown.ts'
-import { buildComposeModal } from './modals.ts'
+import { buildComposeModal, buildPrefilledComposeModal } from './modals.ts'
 
 function channelAllowed(config: Config, interaction: { channelId: string | null }): boolean {
   return interaction.channelId === config.discord.secretaryChannelId
@@ -109,7 +109,7 @@ function helpText(config: Config): string {
   ]
   return [
     '**Commands**',
-    '`/post queue:<name>` opens a compose form. Review the Markdown preview, then choose Save privately.',
+    '`/post queue:<name>` opens a compose form. Review the Markdown preview, then choose Save privately or Go back to edit.',
     '`/essay queue:<name> file:<.md>` accepts a Markdown file. It sets status to ready, removes pubDate, and rejects published status.',
     '`/queue show name:<name>` shows the first 10 queued IDs with authored title/body previews; select an ID to read the full post. `/status` shows pause state and regular/reserve counts.',
     '`/queue add name:<name> id:<id>` queues or moves an existing draft. Emergency queues accept only evergreen drafts with a matching queue hint.',
@@ -208,17 +208,45 @@ type HandlerDependencies = {
   announcements?: AnnouncementJob
 }
 
-function addComposeButtons(ownerId: string, id: string) {
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+function draftTags(tagsJson: string): string[] {
+  try {
+    const tags: unknown = JSON.parse(tagsJson)
+    return Array.isArray(tags) && tags.every((tag) => typeof tag === 'string') ? tags : []
+  } catch {
+    return []
+  }
+}
+
+function canEditDraft(draft: {
+  title?: string | null
+  body: string
+  tags_json?: string
+  tags?: string[]
+}): boolean {
+  const tags = draft.tags_json ? draftTags(draft.tags_json) : draft.tags ?? []
+  return [...draft.body].length <= 4000
+    && [...(draft.title ?? '')].length <= 160
+    && [...tags.join(', ')].length <= 300
+}
+
+function addComposeButtons(ownerId: string, id: string, editable = true) {
+  const buttons = [
     new ButtonBuilder()
       .setCustomId(`compose:save:${ownerId}:${id}`)
       .setLabel('Save privately')
       .setStyle(ButtonStyle.Primary),
-    new ButtonBuilder()
-      .setCustomId(`compose:cancel:${ownerId}:${id}`)
-      .setLabel('Cancel')
-      .setStyle(ButtonStyle.Secondary),
-  )
+  ]
+  if (editable) {
+    buttons.push(new ButtonBuilder()
+      .setCustomId(`compose:edit:${ownerId}:${id}`)
+      .setLabel('Go back to edit')
+      .setStyle(ButtonStyle.Secondary))
+  }
+  buttons.push(new ButtonBuilder()
+    .setCustomId(`compose:cancel:${ownerId}:${id}`)
+    .setLabel('Cancel')
+    .setStyle(ButtonStyle.Secondary))
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(...buttons)
 }
 
 async function handleCommand(
@@ -319,9 +347,9 @@ async function handleCommand(
       })
       const preview = serializeDraft(draft.data, draft.body)
       await interaction.editReply({
-        content: 'Review the sanitized Markdown attachment. `status` is set to ready and `pubDate` is omitted. Nothing has been sent to GitHub yet. Choose **Save privately** to continue, or cancel.',
+        content: 'Review the sanitized Markdown attachment. `status` is set to ready and `pubDate` is omitted. Nothing has been sent to GitHub yet. Choose **Save privately** to continue, **Go back to edit** to revise the form, or cancel.',
         files: [new AttachmentBuilder(Buffer.from(preview, 'utf8'), { name: `${id}.md` })],
-        components: [addComposeButtons(interaction.user.id, id)],
+        components: [addComposeButtons(interaction.user.id, id, canEditDraft(draft))],
       })
     } catch (error) {
       const message = error instanceof DraftValidationError
@@ -765,8 +793,11 @@ async function handleComposeSubmit(
   dependencies: HandlerDependencies,
 ): Promise<void> {
   const { config, store } = dependencies
-  const match = /^compose:([a-z][a-z0-9_-]{0,31}):(\d{17,20}):(p-[a-f0-9]{12}):([01])$/
+  const original = /^compose:([a-z][a-z0-9_-]{0,31}):(\d{17,20}):(p-[a-f0-9]{12}):([01])$/
     .exec(interaction.customId)
+  const edit = /^compose:edit:([a-z][a-z0-9_-]{0,31}):(\d{17,20}):(p-[a-f0-9]{12}):([01])$/
+    .exec(interaction.customId)
+  const match = original ?? edit
   if (!match || match[2] !== interaction.user.id || !isAuthorized(config, interaction.user.id)) {
     await interaction.reply({
       content: 'This compose form is not available to this account.',
@@ -791,6 +822,19 @@ async function handleComposeSubmit(
     return
   }
 
+  let description: string | undefined
+  if (edit) {
+    const saved = store.getDraft(match[3])
+    if (!saved || saved.queue !== queue || !['compose', 'retry'].includes(saved.status)) {
+      await interaction.reply({
+        content: 'The local compose record is no longer available. Reopen /post to start again.',
+        flags: MessageFlags.Ephemeral,
+      })
+      return
+    }
+    description = saved.description ?? undefined
+  }
+
   let draft
   try {
     const normalized = normalizeDiscordMarkdown(interaction.fields.getTextInputValue('body'))
@@ -799,6 +843,7 @@ async function handleComposeSubmit(
       ...(config.queues.titleRequired.has(queue)
         ? { title: interaction.fields.getTextInputValue('title') }
         : {}),
+      ...(description ? { description } : {}),
       tags: parseTagList(interaction.fields.getTextInputValue('tags')),
       evergreen: match[4] === '1',
       body: normalized.markdown,
@@ -819,9 +864,13 @@ async function handleComposeSubmit(
       ? `\n\n**Formatting notes**\n${normalized.notices.map((notice) => `• ${notice}`).join('\n')}`
       : ''
     await interaction.reply({
-      content: `Review the canonical Markdown attachment. Nothing has been sent to GitHub yet. Choose **Save privately** to continue, or cancel.${notices}`,
+      content: `Review the canonical Markdown attachment. Nothing has been sent to GitHub yet. Choose **Save privately** to continue, **Go back to edit** to revise the form, or cancel.${notices}`,
       files: [new AttachmentBuilder(Buffer.from(preview, 'utf8'), { name: `${match[3]}.md` })],
-      components: [addComposeButtons(interaction.user.id, match[3])],
+      components: [addComposeButtons(interaction.user.id, match[3], canEditDraft({
+        title: draft.data.title,
+        body: draft.body,
+        tags_json: JSON.stringify(draft.data.tags),
+      }))],
       flags: MessageFlags.Ephemeral,
     })
   } catch (error) {
@@ -837,7 +886,7 @@ async function handleComposeButton(
   dependencies: HandlerDependencies,
 ): Promise<void> {
   const { config, posts, store } = dependencies
-  const match = /^compose:(save|cancel):(\d{17,20}):(p-[a-f0-9]{12})$/
+  const match = /^compose:(save|cancel|edit):(\d{17,20}):(p-[a-f0-9]{12})$/
     .exec(interaction.customId)
   if (!match || match[2] !== interaction.user.id || !isAuthorized(config, interaction.user.id)) {
     await interaction.reply({
@@ -858,6 +907,28 @@ async function handleComposeButton(
   }
 
   const [, action, , id] = match
+  if (action === 'edit') {
+    const saved = store.getDraft(id)
+    if (!saved || !saved.queue || !['compose', 'retry'].includes(saved.status)) {
+      await interaction.reply({
+        content: 'The local compose record is no longer available. Reopen /post to start again.',
+        flags: MessageFlags.Ephemeral,
+      })
+      return
+    }
+    await interaction.showModal(buildPrefilledComposeModal(config, {
+      id,
+      userId: interaction.user.id,
+      queue: saved.queue,
+      evergreen: Boolean(saved.evergreen),
+      ...(saved.title ? { title: saved.title } : {}),
+      body: saved.body,
+      tags: draftTags(saved.tags_json),
+      edit: true,
+    }))
+    return
+  }
+
   if (action === 'cancel') {
     await interaction.deferUpdate()
     store.deleteDraft(id)
@@ -897,7 +968,7 @@ async function handleComposeButton(
     if (error instanceof DraftQueueError) {
       await interaction.editReply({
         content: `The draft is saved privately as \`${error.id}\`, but queueing needs a retry. Your local recovery copy is retained; press **Save privately** again.`,
-        components: [addComposeButtons(interaction.user.id, id)],
+        components: [addComposeButtons(interaction.user.id, id, canEditDraft(saved))],
       })
       return
     }
@@ -906,7 +977,7 @@ async function handleComposeButton(
     console.error(`Private draft save failed (${kind}).`)
     await interaction.editReply({
       content: 'Private save failed. Your local recovery copy is retained; press **Save privately** to retry.',
-      components: [addComposeButtons(interaction.user.id, id)],
+      components: [addComposeButtons(interaction.user.id, id, canEditDraft(saved))],
     })
   }
 }

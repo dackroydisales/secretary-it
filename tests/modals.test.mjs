@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildComposeModal } from '../src/discord/modals.ts'
+import { buildComposeModal, buildPrefilledComposeModal } from '../src/discord/modals.ts'
 
 function buildConfig(titleRequired) {
   return {
@@ -35,4 +35,40 @@ test('title-required compose modal keeps title and no description field', () => 
 
   assert.deepEqual(fields.map((field) => field.custom_id), ['title', 'body', 'tags'])
   assert.equal(fields.some((field) => field.custom_id === 'description'), false)
+})
+
+test('going back to edit reopens the same draft with its current values prefilled', () => {
+  const { config } = input('essays')
+  const modal = buildPrefilledComposeModal(config, {
+    id: 'p-123456789abc',
+    userId: '12345678901234567',
+    queue: 'essays',
+    evergreen: true,
+    title: 'An authored title',
+    body: 'An authored body',
+    tags: ['one', 'two'],
+    edit: true,
+  })
+  const json = modal.toJSON()
+  const fields = json.components.flatMap((row) => row.components)
+
+  assert.equal(json.custom_id, 'compose:edit:essays:12345678901234567:p-123456789abc:1')
+  assert.deepEqual(fields.map((field) => field.value), ['An authored title', 'An authored body', 'one, two'])
+})
+
+test('prefilled values fit the modal field limits', () => {
+  const { config } = input()
+  const modal = buildPrefilledComposeModal(config, {
+    id: 'p-123456789abc',
+    userId: '12345678901234567',
+    queue: 'posts',
+    evergreen: false,
+    body: 'x'.repeat(4500),
+    tags: ['y'.repeat(350)],
+    edit: true,
+  })
+  const fields = modal.toJSON().components.flatMap((row) => row.components)
+
+  assert.equal([...fields[0].value].length, 4000)
+  assert.equal([...fields[1].value].length, 300)
 })
