@@ -41,7 +41,7 @@ function channelAllowed(config: Config, interaction: { channelId: string | null 
     || interaction.channelId === config.discord.contentChannelId
 }
 
-const QUEUE_PREVIEW_COUNT = 10
+const QUEUE_PREVIEW_COUNT = 12
 const QUEUE_PREVIEW_CHARS = 60
 const DISCORD_POST_CHUNK_GRAPHEMES = 1800
 
@@ -111,7 +111,7 @@ function helpText(config: Config): string {
     '**Commands**',
     '`/post queue:<name>` opens a compose form. Review the Markdown preview, then choose Save privately or Go back to edit.',
     '`/essay queue:<name> file:<.md>` accepts a Markdown file. It sets status to ready, removes pubDate, and rejects published status.',
-    '`/queue show name:<name>` shows the first 10 queued IDs with authored title/body previews; select an ID to read the full post. `/status` shows pause state and regular/reserve counts.',
+    '`/queue show name:<name>` shows the first 12 queued IDs with authored title/body previews; select an ID to read the full post. `/status` shows pause state and regular/reserve counts.',
     '`/queue add name:<name> id:<id>` queues or moves an existing draft. Emergency queues accept only evergreen drafts with a matching queue hint.',
     '`/queue swap name:<name> first:<id> second:<id>` swaps two entries inside one queue.',
     '`/retract id:<id> requeue:<true|false>` requests a private workflow retraction after confirmation.',

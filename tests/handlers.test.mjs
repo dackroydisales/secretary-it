@@ -34,8 +34,8 @@ const config = loadConfig({
   LOW_BUFFER_THRESHOLDS: 'first:8,second:1',
 })
 
-test('/queue show suppresses embeds and previews the first 10 entries', async () => {
-  const ids = Array.from({ length: 12 }, (_, index) => `p-${index.toString(16).padStart(12, '0')}`)
+test('/queue show suppresses embeds and previews the first 12 entries', async () => {
+  const ids = Array.from({ length: 14 }, (_, index) => `p-${index.toString(16).padStart(12, '0')}`)
   const queueCalls = []
   const queues = {
     list: async () => [{ name: 'first', ids, emergency: false }],
@@ -62,10 +62,11 @@ test('/queue show suppresses embeds and previews the first 10 entries', async ()
   await handleInteraction(interaction, { config, queues })
 
   assert.equal(replies[0].options.flags, MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds)
-  assert.equal(queueCalls.length, 10)
+  assert.equal(queueCalls.length, 12)
   assert.equal(replies[1].options.flags, MessageFlags.SuppressEmbeds)
-  assert.match(replies[1].options.content, /Title p-000000000009/)
-  assert.doesNotMatch(replies[1].options.content, /Title p-00000000000a/)
+  assert.match(replies[1].options.content, /Title p-00000000000b/)
+  assert.doesNotMatch(replies[1].options.content, /Title p-00000000000c/)
+  assert.match(replies[1].options.content, /2 more item\(s\) not shown above/)
   assert.doesNotMatch(JSON.stringify(replies[1].options.components), /Up|Down/)
 })
 
